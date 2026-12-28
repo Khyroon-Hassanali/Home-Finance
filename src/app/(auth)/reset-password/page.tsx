@@ -12,6 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getClientAppOrigin } from "@/lib/auth/app-origin";
 
 const schema = z.object({
   email: z.string().email("Enter a valid email address"),
@@ -34,7 +35,7 @@ export default function ResetPasswordPage() {
     }
     const supabase = createClient();
     const { error: resetError } = await supabase.auth.resetPasswordForEmail(values.email, {
-      redirectTo: `${window.location.origin}/auth/callback?next=/settings`,
+      redirectTo: `${getClientAppOrigin()}/auth/callback?next=/settings?tab=account`,
     });
     if (resetError) {
       setError(resetError.message);

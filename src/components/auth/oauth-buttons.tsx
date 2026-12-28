@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getClientAppOrigin } from "@/lib/auth/app-origin";
 
 interface OAuthButtonsProps {
   nextPath?: string;
@@ -68,7 +69,7 @@ export function OAuthButtons({ nextPath = "/dashboard", mode = "login", onError 
     try {
       const supabase = createClient();
       const safeNext = nextPath.startsWith("/") ? nextPath : "/dashboard";
-      const redirectTo = `${window.location.origin}/auth/callback?next=${encodeURIComponent(safeNext)}`;
+      const redirectTo = `${getClientAppOrigin()}/auth/callback?next=${encodeURIComponent(safeNext)}`;
 
       const { error } = await supabase.auth.signInWithOAuth({
         provider,

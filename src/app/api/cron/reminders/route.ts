@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import webpush from "web-push";
 import { addDays, format } from "date-fns";
 import { createServiceRoleClient } from "@/lib/supabase/server";
+import { sendBirthdayEmail } from "@/lib/email/birthday";
 import { sendPaymentFailedEmail, sendRenewalReminderEmail } from "@/lib/email/billing";
 
 function isAuthorizedCron(request: NextRequest): boolean {
@@ -331,40 +332,100 @@ export async function GET(request: NextRequest) {
     }
 
     if (toInsert.length > 0) {
-      await supabase.from("notifications").insert(toInsert);
-      createdCount += toInsert.length;
+      const { data: prefsAll } = await supabase
+        .from("notification_preferences")
+        .select("user_id, in_app_enabled, push_enabled, push_subscription, enabled_categories")
+        .eq("household_id", hh.id);
 
-      if (pushReady) {
-        const { data: prefs } = await supabase
-          .from("notification_preferences")
-          .select("user_id, push_subscription")
-          .eq("household_id", hh.id)
-          .eq("push_enabled", true);
+      const prefByUser = new Map(
+        (prefsAll ?? []).map((p) => [String(p.user_id), p])
+      );
 
-        for (const p of prefs ?? []) {
-          const sub = p.push_subscription as webpush.PushSubscription | null;
-          if (!sub?.endpoint) continue;
-          const userAlerts = toInsert.filter((n) => n.user_id === p.user_id);
-          if (userAlerts.length === 0) continue;
-          try {
-            await webpush.sendNotification(
-              sub,
-              JSON.stringify({
-                title: userAlerts[0]!.title,
-                body:
-                  userAlerts.length > 1
-                    ? `${userAlerts[0]!.body} (+${userAlerts.length - 1} more alerts)`
-                    : userAlerts[0]!.body,
-                url: userAlerts[0]!.action_url,
-              })
-            );
-          } catch {
-            // Subscription may have expired; ignore individual send errors
+      const filteredInsert = toInsert.filter((n) => {
+        const p = prefByUser.get(n.user_id);
+        if (!p) return true;
+        if (p.in_app_enabled === false) return false;
+        const cats = (p.enabled_categories ?? {}) as Record<string, boolean>;
+        if (cats[n.category] === false) return false;
+        return true;
+      });
+
+      if (filteredInsert.length > 0) {
+        await supabase.from("notifications").insert(filteredInsert);
+        createdCount += filteredInsert.length;
+
+        if (pushReady) {
+          for (const p of prefsAll ?? []) {
+            if (!p.push_enabled) continue;
+            const sub = p.push_subscription as webpush.PushSubscription | null;
+            if (!sub?.endpoint) continue;
+            const userAlerts = filteredInsert.filter((n) => n.user_id === p.user_id);
+            if (userAlerts.length === 0) continue;
+            try {
+              await webpush.sendNotification(
+                sub,
+                JSON.stringify({
+                  title: userAlerts[0]!.title,
+                  body:
+                    userAlerts.length > 1
+                      ? `${userAlerts[0]!.body} (+${userAlerts.length - 1} more alerts)`
+                      : userAlerts[0]!.body,
+                  url: userAlerts[0]!.action_url,
+                })
+              );
+            } catch {
+              // Subscription may have expired; ignore individual send errors
+            }
           }
         }
       }
     }
   }
 
-  return NextResponse.json({ ok: true, notificationsCreated: createdCount });
+  // 8. Automated Birthday Emails (once per calendar year per user)
+  let birthdaysSent = 0;
+  try {
+    const now = new Date();
+    const currentYear = now.getUTCFullYear();
+    const month = now.getUTCMonth() + 1;
+    const day = now.getUTCDate();
+    const appOrigin = (
+      process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
+    ).replace(/\/+$/, "");
+
+    const { data: profilesWithDob } = await supabase
+      .from("profiles")
+      .select("id, full_name, email, date_of_birth, last_birthday_email_year")
+      .not("date_of_birth", "is", null)
+      .not("email", "is", null);
+
+    for (const p of profilesWithDob ?? []) {
+      const dob = String(p.date_of_birth ?? "");
+      const parts = dob.split("-");
+      if (parts.length !== 3) continue;
+      if (Number(parts[1]) !== month || Number(parts[2]) !== day) continue;
+      if (Number(p.last_birthday_email_year ?? 0) >= currentYear) continue;
+
+      const emailRes = await sendBirthdayEmail({
+        to: String(p.email),
+        fullName: String(p.full_name ?? "Friend"),
+        appOrigin,
+      });
+      if (emailRes.sent) {
+        await supabase
+          .from("profiles")
+          .update({ last_birthday_email_year: currentYear })
+          .eq("id", p.id);
+        birthdaysSent += 1;
+      }
+    }
+  } catch {
+    // Non-blocking
+  }
+
+  return NextResponse.json({
+    ok: true,
+    notificationsCreated: createdCount,
+    birthdaysSent,
+  });
 }

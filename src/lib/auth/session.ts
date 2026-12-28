@@ -11,6 +11,9 @@ import {
   type HiddenFeatures,
 } from "@/lib/household/visibility";
 import {
+  DEFAULT_DECLARED_ASSETS,
+} from "@/lib/finance/assets";
+import {
   computeSubscriptionStatus,
   DEFAULT_PLANS,
   normalizePlanRow,
@@ -20,11 +23,18 @@ import {
 
 export const ACTIVE_HOUSEHOLD_COOKIE = "hl_active_household";
 
+export interface SidebarConfig {
+  order: string[];
+  hidden: string[];
+  collapsed: boolean;
+}
+
 export interface UserAppearanceSettings {
   theme: string;
   color_scheme: string;
   ui_radius: string;
   ui_density: string;
+  sidebar_config?: SidebarConfig;
 }
 
 export interface HouseholdSummary {
@@ -39,6 +49,8 @@ export interface AuthenticatedHouseholdContext {
     id: string;
     email: string;
     fullName: string;
+    avatarUrl?: string | null;
+    dateOfBirth?: string | null;
   };
   membership: HouseholdMembership;
   household: Household;
@@ -46,6 +58,7 @@ export interface AuthenticatedHouseholdContext {
   enabledModules: HouseholdModules;
   declaredCurrencies: string[];
   declaredCryptos: string[];
+  declaredAssets: string[];
   isSuperAdmin: boolean;
   countryCode: string;
   requireBankCharges: boolean;
@@ -75,7 +88,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
   const [profileRes, membershipsRes, settingsRes] = await Promise.all([
     supabase
       .from("profiles")
-      .select("full_name, email")
+      .select("full_name, email, avatar_url, date_of_birth")
       .eq("id", user.id)
       .maybeSingle(),
     supabase
@@ -86,7 +99,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
       .order("joined_at", { ascending: true }),
     supabase
       .from("user_settings")
-      .select("theme, color_scheme, ui_radius, ui_density")
+      .select("theme, color_scheme, ui_radius, ui_density, sidebar_config")
       .eq("user_id", user.id)
       .maybeSingle(),
   ]);
@@ -146,11 +159,17 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     subscription = computeSubscriptionStatus(null, DEFAULT_PLANS[1] ?? null);
   }
 
+  const rawSidebar = (settingsRes.data?.sidebar_config ?? {}) as Partial<SidebarConfig>;
   const userSettings: UserAppearanceSettings = {
     theme: (settingsRes.data?.theme as string | undefined) ?? "system",
     color_scheme: (settingsRes.data?.color_scheme as string | undefined) ?? "emerald",
     ui_radius: (settingsRes.data?.ui_radius as string | undefined) ?? "default",
     ui_density: (settingsRes.data?.ui_density as string | undefined) ?? "comfortable",
+    sidebar_config: {
+      order: Array.isArray(rawSidebar.order) ? rawSidebar.order.map(String) : [],
+      hidden: Array.isArray(rawSidebar.hidden) ? rawSidebar.hidden.map(String) : [],
+      collapsed: Boolean(rawSidebar.collapsed),
+    },
   };
 
   // Check whether current user is a Founder account (gracefully defaults to false before migration 0009)
@@ -172,6 +191,12 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     ? household.declared_cryptos.map((c) => String(c).toUpperCase())
     : ["BTC", "ETH", "USDT"];
   const declaredCryptos = Array.from(new Set(rawCryptos));
+  const rawAssets = Array.isArray((household as Household & { declared_assets?: string[] }).declared_assets)
+    ? ((household as Household & { declared_assets?: string[] }).declared_assets ?? []).map((c) =>
+        String(c).toUpperCase()
+      )
+    : DEFAULT_DECLARED_ASSETS;
+  const declaredAssets = Array.from(new Set(rawAssets));
   const isSuperAdmin =
     Boolean((selectedRow as { is_super_admin?: boolean }).is_super_admin) ||
     household.created_by === user.id;
@@ -188,6 +213,8 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
         (user.user_metadata?.full_name as string | undefined) ??
         user.email?.split("@")[0] ??
         "Member",
+      avatarUrl: (profileRes.data?.avatar_url as string | null | undefined) ?? null,
+      dateOfBirth: (profileRes.data?.date_of_birth as string | null | undefined) ?? null,
     },
     membership: {
       id: selectedRow.id as string,
@@ -204,6 +231,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     enabledModules: normalizeHouseholdModules(household.enabled_modules),
     declaredCurrencies,
     declaredCryptos,
+    declaredAssets,
     isSuperAdmin,
     countryCode,
     requireBankCharges,

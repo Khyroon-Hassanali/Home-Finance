@@ -15,6 +15,7 @@ import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
+import { getClientAppOrigin } from "@/lib/auth/app-origin";
 
 const registerSchema = z.object({
   fullName: z.string().trim().min(2, "Full name is required"),
@@ -69,7 +70,7 @@ function RegisterForm() {
       password: values.password,
       options: {
         data: { full_name: values.fullName },
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(postAuthNext)}`,
+        emailRedirectTo: `${getClientAppOrigin()}/auth/callback?next=${encodeURIComponent(postAuthNext)}`,
       },
     });
 

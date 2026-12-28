@@ -3,6 +3,14 @@ import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getLiveFxRates, liveRatesToRecords } from "@/lib/finance/live-fx";
+import { getLiveMarketPrices } from "@/lib/finance/market-prices";
+import { convertAmount, isCryptoCurrency } from "@/lib/finance/money";
+import {
+  AssetsPortfolio,
+  type EnrichedAssetItem,
+  type PortfolioHoldingItem,
+} from "@/components/savings/assets-portfolio";
 import {
   SavingsClient,
   type SavingsAccountItem,
@@ -17,7 +25,8 @@ export default async function SavingsPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [savingsRes, accountsRes, requestsRes, approvalsRes, membersRes] = await Promise.all([
+  const [savingsRes, accountsRes, requestsRes, approvalsRes, membersRes, assetsRes, ratesRes] =
+    await Promise.all([
     supabase
       .from("savings_accounts")
       .select("*, ledger_accounts(cached_balance)")
@@ -26,7 +35,7 @@ export default async function SavingsPage() {
       .order("name", { ascending: true }),
     supabase
       .from("financial_accounts")
-      .select("ledger_account_id, name, currency, ledger_accounts(cached_balance)")
+      .select("ledger_account_id, name, account_type, currency, ledger_accounts(cached_balance)")
       .eq("household_id", hid)
       .eq("is_archived", false),
     supabase
@@ -44,6 +53,16 @@ export default async function SavingsPage() {
       .from("household_members")
       .select("user_id, profiles(full_name, email)")
       .eq("household_id", hid),
+    supabase
+      .from("household_assets")
+      .select("*")
+      .eq("household_id", hid)
+      .order("created_at", { ascending: false }),
+    supabase
+      .from("exchange_rates")
+      .select("base_currency, quote_currency, rate, effective_at")
+      .eq("household_id", hid)
+      .order("effective_at", { ascending: false }),
   ]);
 
   const extractBal = (rel: unknown): string => {
@@ -100,24 +119,146 @@ export default async function SavingsPage() {
       })),
   }));
 
+  const baseCcy = ctx.household.base_currency.toUpperCase();
+  const savedRates = ratesRes.data ?? [];
+  const liveFx = await getLiveFxRates(baseCcy, savedRates);
+  const allRates = [...savedRates, ...liveRatesToRecords(baseCcy, liveFx.ratesToBase)];
+  const market = await getLiveMarketPrices(baseCcy, liveFx.ratesToBase);
+
+  const toBase = (amt: number, ccy: string): number => {
+    if (ccy.toUpperCase() === baseCcy) return amt;
+    const conv = convertAmount(String(amt), ccy, baseCcy, allRates);
+    return conv ? conv.converted.toNumber() : 0;
+  };
+
+  const savingsTotalBase = savingsAccounts.reduce(
+    (sum, s) => sum + toBase(Number(s.balance), s.currency),
+    0
+  );
+
+  const enrichedAssets: EnrichedAssetItem[] = (assetsRes.data ?? []).map((a) => {
+    const qty = Number(a.quantity ?? 0);
+    const code = String(a.asset_code).toUpperCase();
+    const valCcy = String(a.valuation_currency ?? baseCcy).toUpperCase();
+    const unitLower = String(a.unit ?? "units").toLowerCase();
+    const useLive = Boolean(a.use_live_price);
+    const liveUnitInBase =
+      unitLower.includes("oz")
+        ? market.metalPerOzInBase[code] ?? null
+        : market.metalPerGramInBase[code] ?? null;
+    const manualUnitInBase = toBase(Number(a.current_unit_price ?? 0), valCcy);
+    const worthInBase =
+      useLive && liveUnitInBase != null ? qty * liveUnitInBase : qty * manualUnitInBase;
+    return {
+      id: String(a.id),
+      household_id: String(a.household_id),
+      asset_code: code,
+      name: String(a.name),
+      quantity: qty,
+      unit: String(a.unit ?? "units"),
+      purchase_price_total: Number(a.purchase_price_total ?? 0),
+      current_unit_price: Number(a.current_unit_price ?? 0),
+      valuation_currency: valCcy,
+      use_live_price: useLive,
+      notes: (a.notes as string | null) ?? null,
+      acquired_at: (a.acquired_at as string | null) ?? null,
+      worthInBase,
+      liveUnitPriceInBase: liveUnitInBase,
+      purchaseInBase: toBase(Number(a.purchase_price_total ?? 0), valCcy),
+    };
+  });
+  const assetsTotalBase = enrichedAssets.reduce((sum, a) => sum + a.worthInBase, 0);
+
+  const cryptoMap = new Map<string, number>();
+  const fxMap = new Map<string, number>();
+  for (const acc of accountsRes.data ?? []) {
+    const ccy = String(acc.currency).toUpperCase();
+    const bal = Number(extractBal(acc.ledger_accounts));
+    if (bal <= 0) continue;
+    if (isCryptoCurrency(ccy) || acc.account_type === "crypto") {
+      cryptoMap.set(ccy, (cryptoMap.get(ccy) ?? 0) + bal);
+    } else if (ccy !== baseCcy) {
+      fxMap.set(ccy, (fxMap.get(ccy) ?? 0) + bal);
+    }
+  }
+  for (const s of savingsAccounts) {
+    const ccy = s.currency.toUpperCase();
+    const bal = Number(s.balance);
+    if (bal > 0 && ccy !== baseCcy && !isCryptoCurrency(ccy)) {
+      fxMap.set(ccy, (fxMap.get(ccy) ?? 0) + bal);
+    }
+  }
+
+  const cryptoHoldings: PortfolioHoldingItem[] = Array.from(cryptoMap.entries()).map(
+    ([symbol, quantity]) => {
+      const unitPriceInBase = market.cryptoInBase[symbol] ?? null;
+      return {
+        symbol,
+        label: symbol,
+        quantity,
+        unitPriceInBase,
+        worthInBase: unitPriceInBase != null ? quantity * unitPriceInBase : 0,
+      };
+    }
+  );
+  const cryptoTotalBase = cryptoHoldings.reduce((sum, c) => sum + c.worthInBase, 0);
+
+  const fxHoldings: PortfolioHoldingItem[] = Array.from(fxMap.entries()).map(
+    ([symbol, quantity]) => {
+      const unitPriceInBase = liveFx.ratesToBase[symbol] ?? null;
+      return {
+        symbol,
+        label: symbol,
+        quantity,
+        unitPriceInBase,
+        worthInBase: toBase(quantity, symbol),
+      };
+    }
+  );
+  const fxTotalBase = fxHoldings.reduce((sum, f) => sum + f.worthInBase, 0);
+
+  const hideCrypto = !ctx.isSuperAdmin && Boolean(ctx.hiddenFeatures.hide_crypto);
+  const hideFx = !ctx.isSuperAdmin && Boolean(ctx.hiddenFeatures.hide_fx);
+
   return (
-    <SavingsClient
-      householdId={hid}
-      baseCurrency={ctx.household.base_currency}
-      currentUserId={ctx.user.id}
-      canManageSavings={canPerform(ctx.membership, "manage_savings")}
-      canRequestWithdrawal={canPerform(ctx.membership, "request_savings_withdrawal")}
-      canApproveWithdrawal={canPerform(ctx.membership, "approve_savings_withdrawal")}
-      canExecuteWithdrawal={canPerform(ctx.membership, "execute_savings_withdrawal")}
-      memberNames={memberNames}
-      savingsAccounts={savingsAccounts}
-      fundingAccounts={(accountsRes.data ?? []).map((a) => ({
-        ledger_account_id: a.ledger_account_id as string,
-        name: a.name as string,
-        currency: a.currency as string,
-        balance: extractBal(a.ledger_accounts),
-      }))}
-      withdrawalRequests={withdrawalRequests}
-    />
+    <div className="space-y-8">
+      <AssetsPortfolio
+        householdId={hid}
+        baseCurrency={baseCcy}
+        declaredAssets={ctx.declaredAssets}
+        canManage={
+          canPerform(ctx.membership, "manage_savings") ||
+          canPerform(ctx.membership, "manage_accounts")
+        }
+        hideCrypto={hideCrypto}
+        hideFx={hideFx}
+        savingsTotalBase={savingsTotalBase}
+        assetsTotalBase={assetsTotalBase}
+        cryptoTotalBase={cryptoTotalBase}
+        fxTotalBase={fxTotalBase}
+        assets={enrichedAssets}
+        cryptoHoldings={cryptoHoldings}
+        fxHoldings={fxHoldings}
+        marketSource={market.source}
+      />
+      <SavingsClient
+        householdId={hid}
+        baseCurrency={baseCcy}
+        currentUserId={ctx.user.id}
+        canManageSavings={canPerform(ctx.membership, "manage_savings")}
+        canRequestWithdrawal={canPerform(ctx.membership, "request_savings_withdrawal")}
+        canApproveWithdrawal={canPerform(ctx.membership, "approve_savings_withdrawal")}
+        canExecuteWithdrawal={canPerform(ctx.membership, "execute_savings_withdrawal")}
+        memberNames={memberNames}
+        savingsAccounts={savingsAccounts}
+        fundingAccounts={(accountsRes.data ?? []).map((a) => ({
+          ledger_account_id: a.ledger_account_id as string,
+          name: a.name as string,
+          currency: a.currency as string,
+          balance: extractBal(a.ledger_accounts),
+        }))}
+        withdrawalRequests={withdrawalRequests}
+      />
+    </div>
   );
 }

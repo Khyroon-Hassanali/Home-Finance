@@ -11,7 +11,7 @@ import {
   Receipt,
   Wallet,
 } from "lucide-react";
-import { subDays, startOfMonth } from "date-fns";
+import { subDays, format as formatDate } from "date-fns";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -33,7 +33,9 @@ export default async function DashboardPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
   const baseCcy = ctx.household.base_currency;
-  const monthStartIso = startOfMonth(new Date()).toISOString();
+  const monthWindowStartIso = subDays(new Date(), 31).toISOString();
+  const monthFromStr = formatDate(subDays(new Date(), 29), "yyyy-MM-dd");
+  const todayStr = formatDate(new Date(), "yyyy-MM-dd");
   const weekStartIso = subDays(new Date(), 7).toISOString();
 
   const [
@@ -91,7 +93,7 @@ export default async function DashboardPage() {
       .from("expenses")
       .select("amount, currency, envelope_id, merchant_name, occurred_at")
       .eq("household_id", hid)
-      .gte("occurred_at", monthStartIso),
+      .gte("occurred_at", monthWindowStartIso),
     supabase
       .from("ledger_transactions")
       .select("id, tx_type, amount, currency, description, occurred_at, status")
@@ -220,28 +222,31 @@ export default async function DashboardPage() {
   const envById = new Map(envelopes.map((e) => [e.id as string, e]));
   const envelopeChartData = envelopes
     .filter((e) => e.currency === baseCcy)
-    .slice(0, 8)
+    .slice(0, 12)
     .map((e) => ({
-      name: String(e.name).slice(0, 14),
+      id: String(e.id),
+      name: String(e.name).slice(0, 16),
       balance: Number(extractBal(e.ledger_accounts)),
       target: Number(e.monthly_target),
     }));
 
-  const spendByEnvMap = new Map<string, { name: string; value: number; color: string }>();
+  const recentExpensesForCharts = expenses.map((exp) => {
+    const conv = convertAmount(String(exp.amount), exp.currency as string, baseCcy, rates);
+    const val = conv ? conv.converted.toNumber() : 0;
+    const env = exp.envelope_id ? envById.get(exp.envelope_id as string) : undefined;
+    return {
+      occurredAt: String(exp.occurred_at),
+      envelopeId: exp.envelope_id ? String(exp.envelope_id) : null,
+      envelopeName: env ? String(env.name) : "Other",
+      envelopeColor: env ? String(env.color || "#0f766e") : "#64748b",
+      amountBase: val,
+    };
+  });
+
   const merchantTotals = new Map<string, number>();
   for (const exp of expenses) {
     const conv = convertAmount(String(exp.amount), exp.currency as string, baseCcy, rates);
     const val = conv ? conv.converted.toNumber() : 0;
-    if (exp.envelope_id && envById.has(exp.envelope_id as string)) {
-      const env = envById.get(exp.envelope_id as string)!;
-      const cur = spendByEnvMap.get(exp.envelope_id as string) ?? {
-        name: env.name as string,
-        value: 0,
-        color: (env.color as string) || "#0f766e",
-      };
-      cur.value += val;
-      spendByEnvMap.set(exp.envelope_id as string, cur);
-    }
     if (exp.merchant_name) {
       merchantTotals.set(
         exp.merchant_name as string,
@@ -249,7 +254,6 @@ export default async function DashboardPage() {
       );
     }
   }
-  const spendingChartData = Array.from(spendByEnvMap.values());
   const topMerchants = Array.from(merchantTotals.entries())
     .sort((a, b) => b[1] - a[1])
     .slice(0, 5);
@@ -329,102 +333,112 @@ export default async function DashboardPage() {
         </Alert>
       ) : null}
 
-      {/* Section A: Financial Overview */}
+      {/* Section A: Financial Overview (every card clicks through to its section) */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5">
-              <Landmark className="h-4 w-4 text-primary" />
-              Bank &amp; Physical Accounts
-            </CardDescription>
-            <CardTitle className="text-2xl font-bold tabular-nums">
-              {formatMoney(bankAndCashSummary.baseTotal, baseCcy)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
-            {Object.entries(bankAndCashSummary.byCurrency).map(([c, v]) => formatMoney(v, c)).join(" · ") || "No accounts yet"}
-          </CardContent>
-        </Card>
-
-        {ctx.enabledModules.envelopes ? (
-          <Card>
+        <Link href="/accounts" className="block group">
+          <Card className="h-full transition-all group-hover:border-primary/50 group-hover:shadow-md">
             <CardHeader className="pb-2">
               <CardDescription className="flex items-center gap-1.5">
-                <Coins className="h-4 w-4 text-info" />
-                Monthly Cash Pool
+                <Landmark className="h-4 w-4 text-primary" />
+                Bank &amp; Physical Accounts
               </CardDescription>
               <CardTitle className="text-2xl font-bold tabular-nums">
-                {formatMoney(poolSummary.baseTotal, baseCcy)}
+                {formatMoney(bankAndCashSummary.baseTotal, baseCcy)}
               </CardTitle>
             </CardHeader>
             <CardContent className="text-xs text-muted-foreground">
-              Available for envelope allocation
+              {Object.entries(bankAndCashSummary.byCurrency).map(([c, v]) => formatMoney(v, c)).join(" · ") || "No accounts yet"}
             </CardContent>
           </Card>
+        </Link>
+
+        {ctx.enabledModules.envelopes ? (
+          <Link href="/envelopes" className="block group">
+            <Card className="h-full transition-all group-hover:border-primary/50 group-hover:shadow-md">
+              <CardHeader className="pb-2">
+                <CardDescription className="flex items-center gap-1.5">
+                  <Coins className="h-4 w-4 text-info" />
+                  Monthly Cash Pool
+                </CardDescription>
+                <CardTitle className="text-2xl font-bold tabular-nums">
+                  {formatMoney(poolSummary.baseTotal, baseCcy)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-xs text-muted-foreground">
+                Available for envelope allocation
+              </CardContent>
+            </Card>
+          </Link>
         ) : null}
 
         {ctx.enabledModules.envelopes || ctx.enabledModules.budgets ? (
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription className="flex items-center gap-1.5">
-                <Wallet className="h-4 w-4 text-success" />
-                {ctx.enabledModules.envelopes && ctx.enabledModules.budgets
-                  ? "Envelopes & Budgets"
-                  : ctx.enabledModules.envelopes
-                    ? "Total Envelopes"
-                    : "Total Budgets"}
-              </CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums">
-                {formatMoney(envelopeSummary.baseTotal, baseCcy)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
-              {envelopes.length} active
-              {ctx.enabledModules.cash_custody
-                ? ` · Custody held: ${formatMoney(custodySummary.baseTotal, baseCcy)}`
-                : ""}
-            </CardContent>
-          </Card>
+          <Link href="/envelopes" className="block group">
+            <Card className="h-full transition-all group-hover:border-primary/50 group-hover:shadow-md">
+              <CardHeader className="pb-2">
+                <CardDescription className="flex items-center gap-1.5">
+                  <Wallet className="h-4 w-4 text-success" />
+                  {ctx.enabledModules.envelopes && ctx.enabledModules.budgets
+                    ? "Envelopes & Budgets"
+                    : ctx.enabledModules.envelopes
+                      ? "Total Envelopes"
+                      : "Total Budgets"}
+                </CardDescription>
+                <CardTitle className="text-2xl font-bold tabular-nums">
+                  {formatMoney(envelopeSummary.baseTotal, baseCcy)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-xs text-muted-foreground">
+                {envelopes.length} active
+                {ctx.enabledModules.cash_custody
+                  ? ` · Custody held: ${formatMoney(custodySummary.baseTotal, baseCcy)}`
+                  : ""}
+              </CardContent>
+            </Card>
+          </Link>
         ) : null}
 
         {ctx.enabledModules.savings_approvals ? (
-          <Card>
-            <CardHeader className="pb-2">
-              <CardDescription className="flex items-center gap-1.5">
-                <PiggyBank className="h-4 w-4 text-warning" />
-                Total Savings
-              </CardDescription>
-              <CardTitle className="text-2xl font-bold tabular-nums">
-                {formatMoney(savingsSummary.baseTotal, baseCcy)}
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="text-xs text-muted-foreground">
-              Spent 7d: {formatMoney(weeklySpend, baseCcy)} · Month: {formatMoney(monthlySpend, baseCcy)}
-            </CardContent>
-          </Card>
+          <Link href="/savings" className="block group">
+            <Card className="h-full transition-all group-hover:border-primary/50 group-hover:shadow-md">
+              <CardHeader className="pb-2">
+                <CardDescription className="flex items-center gap-1.5">
+                  <PiggyBank className="h-4 w-4 text-warning" />
+                  Total Savings
+                </CardDescription>
+                <CardTitle className="text-2xl font-bold tabular-nums">
+                  {formatMoney(savingsSummary.baseTotal, baseCcy)}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="text-xs text-muted-foreground">
+                Spent 7d: {formatMoney(weeklySpend, baseCcy)} · 30d: {formatMoney(monthlySpend, baseCcy)}
+              </CardContent>
+            </Card>
+          </Link>
         ) : null}
       </div>
 
-      {!( !ctx.isSuperAdmin && ctx.hiddenFeatures.hide_crypto ) &&
+      {!(!ctx.isSuperAdmin && ctx.hiddenFeatures.hide_crypto) &&
       Object.keys(cryptoSummary.cryptoByCurrency).length > 0 ? (
-        <Card>
-          <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold">Crypto Holdings (Segregated)</CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap gap-2">
-            {Object.entries(cryptoSummary.cryptoByCurrency).map(([c, v]) => (
-              <Badge key={c} variant="outline" className="px-3 py-1.5 text-sm tabular-nums">
-                {formatMoney(v, c)}
-              </Badge>
-            ))}
-          </CardContent>
-        </Card>
+        <Link href="/savings" className="block group">
+          <Card className="transition-all group-hover:border-primary/50 group-hover:shadow-md">
+            <CardHeader className="pb-2">
+              <CardTitle className="text-sm font-semibold">Crypto Holdings (Segregated)</CardTitle>
+            </CardHeader>
+            <CardContent className="flex flex-wrap gap-2">
+              {Object.entries(cryptoSummary.cryptoByCurrency).map(([c, v]) => (
+                <Badge key={c} variant="outline" className="px-3 py-1.5 text-sm tabular-nums">
+                  {formatMoney(v, c)}
+                </Badge>
+              ))}
+            </CardContent>
+          </Card>
+        </Link>
       ) : null}
 
-      {/* Sections B & E: Recharts Analytics */}
+      {/* Sections B & E: Full-Width Swipeable Chart Stack */}
       <DashboardCharts
         envelopeData={envelopeChartData}
-        spendingData={spendingChartData}
+        recentExpenses={recentExpensesForCharts}
         baseCurrency={baseCcy}
       />
 
@@ -547,22 +561,30 @@ export default async function DashboardPage() {
               (custodyRes.data ?? [])
                 .filter((c) => Number(c.cached_balance) > 0)
                 .map((c, idx) => (
-                  <div key={idx} className="flex justify-between rounded-lg border border-border px-3 py-2">
+                  <Link
+                    key={idx}
+                    href="/custody"
+                    className="flex justify-between rounded-lg border border-border px-3 py-2 hover:bg-secondary/60 transition-colors"
+                  >
                     <span>{memberNameMap[c.owner_user_id as string] ?? "Member"}</span>
                     <span className="font-semibold tabular-nums">
                       {formatMoney(String(c.cached_balance), c.currency as string)}
                     </span>
-                  </div>
+                  </Link>
                 ))
             )}
             {topMerchants.length > 0 ? (
               <div className="pt-3 border-t border-border space-y-1.5">
-                <p className="text-xs font-semibold text-muted-foreground">Top Merchants (This Month)</p>
+                <p className="text-xs font-semibold text-muted-foreground">Top Merchants (Last 30 Days)</p>
                 {topMerchants.map(([name, val]) => (
-                  <div key={name} className="flex justify-between text-xs">
+                  <Link
+                    key={name}
+                    href={`/reports?report=spending_merchant&from=${monthFromStr}&to=${todayStr}`}
+                    className="flex justify-between text-xs rounded px-1.5 py-1 hover:bg-secondary/60 transition-colors"
+                  >
                     <span className="truncate">{name}</span>
                     <span className="tabular-nums font-medium">{formatMoney(val, baseCcy)}</span>
-                  </div>
+                  </Link>
                 ))}
               </div>
             ) : null}
@@ -587,7 +609,11 @@ export default async function DashboardPage() {
             ) : (
               <div className="divide-y divide-border">
                 {recentTxs.map((tx) => (
-                  <div key={tx.id} className="flex items-center justify-between py-2.5 gap-4">
+                  <Link
+                    key={tx.id}
+                    href="/timeline"
+                    className="flex items-center justify-between py-2.5 gap-4 px-1 -mx-1 rounded hover:bg-secondary/50 transition-colors"
+                  >
                     <div className="min-w-0">
                       <p className="text-sm font-medium truncate">{tx.description}</p>
                       <p className="text-xs text-muted-foreground">
@@ -602,7 +628,7 @@ export default async function DashboardPage() {
                         {tx.status}
                       </Badge>
                     </div>
-                  </div>
+                  </Link>
                 ))}
               </div>
             )}

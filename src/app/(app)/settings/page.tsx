@@ -7,6 +7,7 @@ import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { DEFAULT_PLANS, normalizePlanRow, type SubscriptionPlan } from "@/lib/saas/plans";
 import { isPesapalConfigured } from "@/lib/billing/pesapal";
 import { isInviteEmailConfigured } from "@/lib/email/invitations";
+import type { CustomRoleRecord } from "@/lib/auth/custom-roles";
 import { SettingsClient } from "@/components/settings/settings-client";
 
 export default async function SettingsPage() {
@@ -31,17 +32,20 @@ export default async function SettingsPage() {
     vipRes,
     founderRequestsRes,
     allAccountsRes,
+    customRolesRes,
+    notifPrefsRes,
+    profilesFallbackRes,
   ] = await Promise.all([
     supabase
       .from("households")
       .select(
-        "id, name, base_currency, country_code, require_bank_charges, hidden_features, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules, declared_currencies, declared_cryptos"
+        "id, name, base_currency, country_code, require_bank_charges, hidden_features, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules, declared_currencies, declared_cryptos, declared_assets"
       )
       .eq("id", hid)
       .single(),
     supabase
       .from("household_members")
-      .select("id, user_id, role, status, profiles(full_name, email)")
+      .select("id, user_id, role, custom_role_id, display_label, is_super_admin, status, joined_at")
       .eq("household_id", hid)
       .order("joined_at", { ascending: true }),
     supabase
@@ -114,6 +118,22 @@ export default async function SettingsPage() {
           .eq("is_archived", false)
           .order("name", { ascending: true })
       : Promise.resolve({ data: [] }),
+    supabase
+      .from("household_custom_roles")
+      .select("id, household_id, name, description, base_role, feature_permissions")
+      .eq("household_id", hid)
+      .order("name", { ascending: true }),
+    supabase
+      .from("notification_preferences")
+      .select(
+        "in_app_enabled, push_enabled, email_enabled, daily_reconciliation_reminder, weekly_summary, enabled_categories"
+      )
+      .eq("household_id", hid)
+      .eq("user_id", ctx.user.id)
+      .maybeSingle(),
+    supabase
+      .from("profiles")
+      .select("id, full_name, email, avatar_url"),
   ]);
 
   const liveFx = await getLiveFxRates(
@@ -121,19 +141,42 @@ export default async function SettingsPage() {
     ratesRes.data ?? []
   );
 
+  const profileMap = new Map(
+    (profilesFallbackRes.data ?? []).map((p) => [
+      String(p.id),
+      {
+        full_name: (p.full_name as string | null) ?? "Member",
+        email: (p.email as string | null) ?? "",
+        avatar_url: (p.avatar_url as string | null) ?? null,
+      },
+    ])
+  );
+
   const members = (membersRes.data ?? []).map((m) => {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
+    const uid = String(m.user_id);
+    const p = profileMap.get(uid);
     return {
-      id: m.id as string,
-      user_id: m.user_id as string,
-      full_name: p?.full_name ?? "Member",
-      email: p?.email ?? "",
+      id: String(m.id),
+      user_id: uid,
+      full_name: p?.full_name || (uid === ctx.user.id ? ctx.user.fullName : "Member"),
+      email: p?.email || (uid === ctx.user.id ? ctx.user.email : ""),
+      avatar_url: p?.avatar_url ?? (uid === ctx.user.id ? ctx.user.avatarUrl ?? null : null),
       role: m.role as HouseholdRole,
-      status: m.status as string,
+      custom_role_id: (m.custom_role_id as string | null) ?? null,
+      display_label: (m.display_label as string | null) ?? null,
+      is_super_admin: Boolean(m.is_super_admin),
+      status: String(m.status),
     };
   });
+
+  const customRoles: CustomRoleRecord[] = (customRolesRes.data ?? []).map((r) => ({
+    id: String(r.id),
+    household_id: String(r.household_id),
+    name: String(r.name),
+    description: (r.description as string | null) ?? null,
+    base_role: r.base_role as HouseholdRole,
+    feature_permissions: (r.feature_permissions ?? {}) as CustomRoleRecord["feature_permissions"],
+  }));
 
   const plans: SubscriptionPlan[] =
     plansRes.data && plansRes.data.length > 0
@@ -163,6 +206,7 @@ export default async function SettingsPage() {
           enabled_modules: ctx.enabledModules,
           declared_currencies: ctx.declaredCurrencies,
           declared_cryptos: ctx.declaredCryptos,
+          declared_assets: ctx.declaredAssets,
         }}
         isSuperAdmin={ctx.isSuperAdmin}
         superAdminAccounts={(allAccountsRes.data ?? []).map((a) => ({
@@ -177,12 +221,24 @@ export default async function SettingsPage() {
         userProfile={{
           fullName: ctx.user.fullName,
           email: ctx.user.email,
+          avatarUrl: ctx.user.avatarUrl ?? null,
+          dateOfBirth: ctx.user.dateOfBirth ?? null,
+        }}
+        notificationPrefs={{
+          in_app_enabled: notifPrefsRes.data?.in_app_enabled ?? true,
+          push_enabled: notifPrefsRes.data?.push_enabled ?? false,
+          email_enabled: notifPrefsRes.data?.email_enabled ?? false,
+          daily_reconciliation_reminder: notifPrefsRes.data?.daily_reconciliation_reminder ?? true,
+          weekly_summary: notifPrefsRes.data?.weekly_summary ?? true,
+          enabled_categories:
+            (notifPrefsRes.data?.enabled_categories as Record<string, boolean> | null) ?? {},
         }}
         canManageHousehold={canManageHousehold}
         canManageMembers={canPerform(ctx.membership, "manage_members")}
         inviteEmailProvider={isInviteEmailConfigured().provider}
         appUrl={(process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "")}
         members={members}
+        customRoles={customRoles}
         invitations={(invRes.data ?? []).map((i) => ({
           id: i.id as string,
           email: i.email as string,

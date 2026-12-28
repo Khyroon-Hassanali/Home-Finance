@@ -30,6 +30,7 @@ export default async function AuthenticatedAppLayout({
       userId={ctx.user.id}
       userName={ctx.user.fullName}
       userEmail={ctx.user.email}
+      userAvatarUrl={ctx.user.avatarUrl ?? null}
       userRole={ctx.membership.role}
       unreadNotifications={count ?? 0}
       enabledModules={ctx.enabledModules}

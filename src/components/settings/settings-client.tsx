@@ -6,12 +6,15 @@ import { useTheme } from "next-themes";
 import { startRegistration } from "@simplewebauthn/browser";
 import { toast } from "sonner";
 import {
+  Bell,
+  Camera,
   Check,
   Coins,
   Copy,
   CreditCard,
   EyeOff,
   Fingerprint,
+  Gem,
   Home,
   Link2,
   Loader2,
@@ -56,27 +59,28 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CurrencyMultiSelect } from "@/components/settings/currency-multi-select";
 import { MfaTotpCard } from "@/components/settings/mfa-totp-card";
+import {
+  NotificationsSettingsCard,
+  type FullNotificationPrefs,
+} from "@/components/settings/notifications-settings-card";
+import {
+  UsersRolesManager,
+  type ManagedMember,
+} from "@/components/settings/users-roles-manager";
 import { BillingClient, type BillingInvoiceItem } from "@/components/billing/billing-client";
 import { createClient } from "@/lib/supabase/client";
+import { ASSET_CATALOG, DEFAULT_DECLARED_ASSETS } from "@/lib/finance/assets";
 import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
 import { COUNTRIES, getCountryConfig } from "@/lib/finance/countries";
+import type { CustomRoleRecord } from "@/lib/auth/custom-roles";
 import {
   DEFAULT_HIDDEN_FEATURES,
   HIDEABLE_SECTIONS,
   type HiddenFeatures,
 } from "@/lib/household/visibility";
-import { ROLE_LABELS, type HouseholdRole } from "@/lib/auth/permissions";
+import { type HouseholdRole } from "@/lib/auth/permissions";
 import type { ComputedSubscription, SubscriptionPlan } from "@/lib/saas/plans";
-import { formatShortDate } from "@/lib/utils";
-
-interface SettingsMember {
-  id: string;
-  user_id: string;
-  full_name: string;
-  email: string;
-  role: HouseholdRole;
-  status: string;
-}
+import { formatShortDate, getInitials } from "@/lib/utils";
 
 interface InvitationItem {
   id: string;
@@ -158,6 +162,7 @@ interface SettingsClientProps {
     enabled_modules?: HouseholdModules;
     declared_currencies?: string[];
     declared_cryptos?: string[];
+    declared_assets?: string[];
   };
   isSuperAdmin?: boolean;
   superAdminAccounts?: Array<{
@@ -172,12 +177,16 @@ interface SettingsClientProps {
   userProfile: {
     fullName: string;
     email: string;
+    avatarUrl?: string | null;
+    dateOfBirth?: string | null;
   };
+  notificationPrefs?: FullNotificationPrefs;
   canManageHousehold: boolean;
   canManageMembers: boolean;
   inviteEmailProvider?: "resend" | "supabase_admin" | null;
   appUrl?: string;
-  members: SettingsMember[];
+  members: ManagedMember[];
+  customRoles?: CustomRoleRecord[];
   invitations: InvitationItem[];
   initialAppearance?: {
     theme: string;
@@ -192,24 +201,27 @@ type SettingsTabId =
   | "household"
   | "currencies"
   | "members"
+  | "notifications"
   | "billing"
   | "appearance"
   | "visibility"
   | "account";
 
-function normalizeTab(raw: string | null): SettingsTabId {
+function normalizeTab(raw: string | null, isSuperAdmin: boolean): SettingsTabId {
   switch (raw) {
     case "currencies":
       return "currencies";
     case "members":
     case "users":
       return "members";
+    case "notifications":
+      return "notifications";
     case "billing":
       return "billing";
     case "appearance":
       return "appearance";
     case "visibility":
-      return "visibility";
+      return isSuperAdmin ? "visibility" : "household";
     case "account":
     case "security":
       return "account";
@@ -226,11 +238,13 @@ export function SettingsClient({
   liveRatesToBase = {},
   currentUserId,
   userProfile,
+  notificationPrefs,
   canManageHousehold,
   canManageMembers,
   inviteEmailProvider = null,
   appUrl = "",
   members,
+  customRoles = [],
   invitations,
   initialAppearance,
   billingProps,
@@ -251,18 +265,18 @@ export function SettingsClient({
   const [busy, setBusy] = useState(false);
 
   const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
-    normalizeTab(searchParams.get("tab"))
+    normalizeTab(searchParams.get("tab"), isSuperAdmin)
   );
 
   useEffect(() => {
     const requested = searchParams.get("tab");
     if (requested) {
-      setActiveTab(normalizeTab(requested));
+      setActiveTab(normalizeTab(requested, isSuperAdmin));
     }
-  }, [searchParams]);
+  }, [searchParams, isSuperAdmin]);
 
   function handleTabChange(next: string) {
-    const valid = normalizeTab(next);
+    const valid = normalizeTab(next, isSuperAdmin);
     setActiveTab(valid);
     router.replace(`/settings?tab=${valid}`, { scroll: false });
   }
@@ -292,6 +306,10 @@ export function SettingsClient({
   const [declaredCryptos, setDeclaredCryptos] = useState<string[]>(
     household.declared_cryptos ?? ["BTC", "ETH", "USDT"]
   );
+  const [declaredAssets, setDeclaredAssets] = useState<string[]>(
+    household.declared_assets ?? DEFAULT_DECLARED_ASSETS
+  );
+  const [customAssetInput, setCustomAssetInput] = useState("");
   const [countryCode, setCountryCode] = useState(household.country_code ?? "TZ");
   const [requireBankCharges, setRequireBankCharges] = useState(
     Boolean(household.require_bank_charges)
@@ -307,6 +325,9 @@ export function SettingsClient({
 
   // Account profile form
   const [profileName, setProfileName] = useState(userProfile.fullName);
+  const [profileDob, setProfileDob] = useState(userProfile.dateOfBirth ?? "");
+  const [avatarUrl, setAvatarUrl] = useState<string | null>(userProfile.avatarUrl ?? null);
+  const [avatarBusy, setAvatarBusy] = useState(false);
 
   // Invite form
   const [invEmail, setInvEmail] = useState("");
@@ -413,17 +434,19 @@ export function SettingsClient({
     try {
       const finalCurrencies = Array.from(new Set([baseCcy, ...declaredCurrencies]));
       const finalCryptos = Array.from(new Set(declaredCryptos));
+      const finalAssets = Array.from(new Set(declaredAssets));
       const { error } = await createClient()
         .from("households")
         .update({
           base_currency: baseCcy,
           declared_currencies: finalCurrencies,
           declared_cryptos: finalCryptos,
+          declared_assets: finalAssets,
           updated_at: new Date().toISOString(),
         })
         .eq("id", household.id);
       if (error) throw new Error(error.message);
-      toast.success("Currencies & crypto assets updated");
+      toast.success("Currencies, crypto & assets updated");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save currencies");
@@ -442,7 +465,11 @@ export function SettingsClient({
     try {
       const { error } = await createClient()
         .from("profiles")
-        .update({ full_name: profileName.trim() })
+        .update({
+          full_name: profileName.trim(),
+          date_of_birth: profileDob.trim() || null,
+          updated_at: new Date().toISOString(),
+        })
         .eq("id", currentUserId);
       if (error) throw new Error(error.message);
       toast.success("Account profile updated");
@@ -527,23 +554,49 @@ export function SettingsClient({
     }
   }
 
+  async function handleAvatarUpload(e: React.ChangeEvent<HTMLInputElement>) {
+    const file = e.target.files?.[0];
+    e.target.value = "";
+    if (!file) return;
+    setAvatarBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", file);
+      const res = await fetch("/api/profile/avatar", { method: "POST", body: fd });
+      const data = (await res.json()) as { ok?: boolean; avatarUrl?: string; error?: string };
+      if (!res.ok || !data.ok || !data.avatarUrl) {
+        throw new Error(data.error ?? "Failed to upload avatar");
+      }
+      setAvatarUrl(data.avatarUrl);
+      toast.success("Avatar updated!");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to upload avatar");
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
+  async function handleAvatarRemove() {
+    setAvatarBusy(true);
+    try {
+      const res = await fetch("/api/profile/avatar", { method: "DELETE" });
+      if (!res.ok) throw new Error("Failed to remove avatar");
+      setAvatarUrl(null);
+      toast.success("Avatar removed");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove avatar");
+    } finally {
+      setAvatarBusy(false);
+    }
+  }
+
   async function deleteInvite(id: string) {
     const { error } = await createClient().from("household_invitations").delete().eq("id", id);
     if (error) toast.error(error.message);
     else {
       toast.success("Invitation revoked");
-      router.refresh();
-    }
-  }
-
-  async function updateMemberRole(memberId: string, role: HouseholdRole) {
-    const { error } = await createClient()
-      .from("household_members")
-      .update({ role, updated_at: new Date().toISOString() })
-      .eq("id", memberId);
-    if (error) toast.error(error.message);
-    else {
-      toast.success("Member role updated");
       router.refresh();
     }
   }
@@ -658,6 +711,9 @@ export function SettingsClient({
           </TabsTrigger>
           <TabsTrigger value="members" className="shrink-0">
             <Users className="h-4 w-4 mr-1.5" />Users
+          </TabsTrigger>
+          <TabsTrigger value="notifications" className="shrink-0">
+            <Bell className="h-4 w-4 mr-1.5" />Notifications
           </TabsTrigger>
           <TabsTrigger value="billing" className="shrink-0">
             <CreditCard className="h-4 w-4 mr-1.5" />Billing &amp; Plan
@@ -911,12 +967,77 @@ export function SettingsClient({
                       Crypto options are currently hidden by the Super Admin.
                     </p>
                   )}
+
+                  {/* Declared Assets (Gold, Silver, Land, etc.) */}
+                  <div className="border-t border-border/70 pt-5 space-y-3">
+                    <div>
+                      <Label className="text-sm font-semibold flex items-center gap-1.5">
+                        <Gem className="h-4 w-4 text-primary" />
+                        Declared Assets (Gold, Silver, Land &amp; Investments)
+                      </Label>
+                      <p className="text-xs text-muted-foreground">
+                        Select asset types tracked under Savings. Worth is automatically estimated in {baseCcy}.
+                      </p>
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
+                      {ASSET_CATALOG.map((asset) => {
+                        const checked = declaredAssets.includes(asset.code);
+                        return (
+                          <label
+                            key={asset.code}
+                            className={`flex items-center gap-2 rounded-lg border px-2.5 py-2 text-xs transition-colors ${
+                              canManageHousehold ? "cursor-pointer" : "opacity-75"
+                            } ${checked ? "border-primary/50 bg-accent/40 font-medium" : "border-border bg-card"}`}
+                          >
+                            <Checkbox
+                              checked={checked}
+                              disabled={!canManageHousehold}
+                              onCheckedChange={(val) =>
+                                setDeclaredAssets((prev) =>
+                                  val === true
+                                    ? Array.from(new Set([...prev, asset.code]))
+                                    : prev.filter((c) => c !== asset.code)
+                                )
+                              }
+                            />
+                            <span className="truncate">{asset.name}</span>
+                          </label>
+                        );
+                      })}
+                    </div>
+                    {canManageHousehold ? (
+                      <div className="flex gap-2 max-w-sm">
+                        <Input
+                          placeholder="Custom asset (e.g. Coffee Farm)"
+                          value={customAssetInput}
+                          onChange={(e) => setCustomAssetInput(e.target.value)}
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            const code = customAssetInput
+                              .trim()
+                              .toUpperCase()
+                              .replace(/[^A-Z0-9]+/g, "_")
+                              .replace(/^_|_$/g, "");
+                            if (!code) return;
+                            setDeclaredAssets((prev) => Array.from(new Set([...prev, code])));
+                            setCustomAssetInput("");
+                          }}
+                        >
+                          Add
+                        </Button>
+                      </div>
+                    ) : null}
+                  </div>
                 </div>
 
                 {canManageHousehold ? (
                   <Button type="submit" disabled={busy}>
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                    Save Currencies &amp; Crypto
+                    Save Currencies, Crypto &amp; Assets
                   </Button>
                 ) : (
                   <p className="text-xs text-muted-foreground">
@@ -928,61 +1049,15 @@ export function SettingsClient({
           </Card>
         </TabsContent>
 
-        {/* 3. USERS (MEMBERS & INVITATIONS) */}
+        {/* 3. USERS (MEMBERS, CUSTOM ROLES & INVITATIONS) */}
         <TabsContent value="members" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>Household Users ({members.length})</CardTitle>
-              <CardDescription>
-                Roles control permissions while mandatory approval rules remain non-bypassable.
-                Invited users share this household&apos;s license strictly inside this household.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="overflow-x-auto">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Member</TableHead>
-                    <TableHead>Role</TableHead>
-                    <TableHead>Status</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {members.map((m) => (
-                    <TableRow key={m.id}>
-                      <TableCell>
-                        <p className="font-medium">{m.full_name}</p>
-                        <p className="text-xs text-muted-foreground">{m.email}</p>
-                      </TableCell>
-                      <TableCell>
-                        {canManageMembers && m.user_id !== currentUserId ? (
-                          <Select
-                            value={m.role}
-                            onValueChange={(v) => updateMemberRole(m.id, v as HouseholdRole)}
-                          >
-                            <SelectTrigger className="w-40">
-                              <SelectValue />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="owner">Owner / Admin</SelectItem>
-                              <SelectItem value="approver">Approver</SelectItem>
-                              <SelectItem value="member">Member</SelectItem>
-                              <SelectItem value="viewer">Viewer</SelectItem>
-                            </SelectContent>
-                          </Select>
-                        ) : (
-                          <Badge variant="outline">{ROLE_LABELS[m.role]}</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell>
-                        <Badge variant="success">{m.status}</Badge>
-                      </TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </CardContent>
-          </Card>
+          <UsersRolesManager
+            householdId={household.id}
+            currentUserId={currentUserId}
+            canManageMembers={canManageMembers}
+            members={members}
+            customRoles={customRoles}
+          />
 
           {canManageMembers ? (
             <Card>
@@ -1170,6 +1245,24 @@ export function SettingsClient({
               </CardContent>
             </Card>
           ) : null}
+        </TabsContent>
+
+        {/* 3b. NOTIFICATIONS */}
+        <TabsContent value="notifications">
+          <NotificationsSettingsCard
+            householdId={household.id}
+            userId={currentUserId}
+            initialPrefs={
+              notificationPrefs ?? {
+                in_app_enabled: true,
+                push_enabled: false,
+                email_enabled: false,
+                daily_reconciliation_reminder: true,
+                weekly_summary: true,
+                enabled_categories: {},
+              }
+            }
+          />
         </TabsContent>
 
         {/* 4. BILLING & PLAN */}
@@ -1526,6 +1619,52 @@ export function SettingsClient({
             </CardHeader>
             <CardContent>
               <form onSubmit={saveProfile} className="space-y-4 max-w-md">
+                {/* Avatar Upload */}
+                <div className="flex items-center gap-4">
+                  <div className="flex h-16 w-16 shrink-0 overflow-hidden items-center justify-center rounded-full bg-primary/15 text-lg font-bold text-primary ring-1 ring-border">
+                    {avatarUrl ? (
+                      // eslint-disable-next-line @next/next/no-img-element
+                      <img src={avatarUrl} alt={profileName} className="h-full w-full object-cover" />
+                    ) : (
+                      getInitials(profileName || userProfile.email)
+                    )}
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex flex-wrap gap-2">
+                      <label className="inline-flex h-8 cursor-pointer items-center gap-1.5 rounded-md border border-border bg-card px-3 text-xs font-medium hover:bg-secondary">
+                        {avatarBusy ? (
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                        ) : (
+                          <Camera className="h-3.5 w-3.5" />
+                        )}
+                        Upload Avatar
+                        <input
+                          type="file"
+                          accept="image/jpeg,image/png,image/webp"
+                          className="hidden"
+                          disabled={avatarBusy}
+                          onChange={(e) => void handleAvatarUpload(e)}
+                        />
+                      </label>
+                      {avatarUrl ? (
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          className="h-8 text-xs text-destructive"
+                          disabled={avatarBusy}
+                          onClick={() => void handleAvatarRemove()}
+                        >
+                          Remove
+                        </Button>
+                      ) : null}
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      JPEG, PNG, or WebP · Max 2 MB.
+                    </p>
+                  </div>
+                </div>
+
                 <div className="space-y-1.5">
                   <Label htmlFor="acct-name">Display name</Label>
                   <Input
@@ -1534,6 +1673,18 @@ export function SettingsClient({
                     value={profileName}
                     onChange={(e) => setProfileName(e.target.value)}
                   />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="acct-dob">Date of Birth</Label>
+                  <Input
+                    id="acct-dob"
+                    type="date"
+                    value={profileDob}
+                    onChange={(e) => setProfileDob(e.target.value)}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Optional — we&apos;ll send you a warm birthday wish from Vellum every year!
+                  </p>
                 </div>
                 <div className="space-y-1.5">
                   <Label htmlFor="acct-email">Email address</Label>

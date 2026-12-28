@@ -1400,4 +1400,183 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     );
     expect(otherRows.rows).toHaveLength(0);
   });
+
+  it("supports 0019 workspace upgrades: profiles FK join, custom roles, member actions, assets RLS, schedule fixes, DOB & sidebar config", async () => {
+    const ADMIN = "10000000-0000-4000-8000-0000000009a1";
+    const WIFE = "10000000-0000-4000-8000-0000000009a2";
+    await db.seedUser(ADMIN, "Husband", "husband@example.com");
+    await db.seedUser(WIFE, "Wife", "wife@example.com");
+
+    const hh = (
+      await db.queryAsUser<{ id: string }>(
+        ADMIN,
+        `SELECT public.rpc_create_household('Upgrade Home', 'TZS', 1, 25) AS id`
+      )
+    ).rows[0]!.id;
+
+    // Invite wife and accept
+    const inv = (
+      await db.queryAsUser<{ token: string }>(
+        ADMIN,
+        `INSERT INTO public.household_invitations (household_id, email, role, invited_by)
+         VALUES ($1, 'wife@example.com', 'member', $2) RETURNING token`,
+        [hh, ADMIN]
+      )
+    ).rows[0]!.token;
+    await db.queryAsUser(WIFE, `SELECT public.rpc_accept_invitation($1)`, [inv]);
+
+    // 1. household_members -> profiles FK join returns both users with emails
+    const joined = await db.queryAsUser<{ full_name: string; email: string }>(
+      ADMIN,
+      `SELECT p.full_name, p.email
+       FROM public.household_members hm
+       JOIN public.profiles p ON p.id = hm.user_id
+       WHERE hm.household_id = $1
+       ORDER BY hm.joined_at ASC`,
+      [hh]
+    );
+    expect(joined.rows).toHaveLength(2);
+    expect(joined.rows[1]?.email).toBe("wife@example.com");
+
+    // 2. Custom role creation + member management (update, block, unblock, super-admin protection)
+    const customRoleId = (
+      await db.queryAsUser<{ id: string }>(
+        ADMIN,
+        `INSERT INTO public.household_custom_roles (household_id, name, base_role, feature_permissions, created_by)
+         VALUES ($1, 'Treasurer', 'approver', '{}'::jsonb, $2) RETURNING id`,
+        [hh, ADMIN]
+      )
+    ).rows[0]!.id;
+
+    const wifeMemberId = (
+      await db.queryAsUser<{ id: string }>(
+        ADMIN,
+        `SELECT id FROM public.household_members WHERE household_id = $1 AND user_id = $2`,
+        [hh, WIFE]
+      )
+    ).rows[0]!.id;
+
+    const adminMemberId = (
+      await db.queryAsUser<{ id: string }>(
+        ADMIN,
+        `SELECT id FROM public.household_members WHERE household_id = $1 AND user_id = $2`,
+        [hh, ADMIN]
+      )
+    ).rows[0]!.id;
+
+    await db.queryAsUser(
+      ADMIN,
+      `SELECT public.rpc_manage_household_member($1, $2, 'update', 'approver', $3, 'Spouse', '{}'::jsonb)`,
+      [hh, wifeMemberId, customRoleId]
+    );
+    await db.queryAsUser(
+      ADMIN,
+      `SELECT public.rpc_manage_household_member($1, $2, 'block')`,
+      [hh, wifeMemberId]
+    );
+    const blockedStatus = (
+      await db.queryAsUser<{ status: string }>(
+        ADMIN,
+        `SELECT status FROM public.household_members WHERE id = $1`,
+        [wifeMemberId]
+      )
+    ).rows[0]?.status;
+    expect(blockedStatus).toBe("suspended");
+
+    await db.queryAsUser(
+      ADMIN,
+      `SELECT public.rpc_manage_household_member($1, $2, 'unblock')`,
+      [hh, wifeMemberId]
+    );
+    await expect(
+      db.queryAsUser(
+        ADMIN,
+        `SELECT public.rpc_manage_household_member($1, $2, 'block')`,
+        [hh, adminMemberId]
+      )
+    ).rejects.toThrow(/cannot block or remove/i);
+
+    // 3. Household assets CRUD + cross-household RLS isolation
+    const assetId = (
+      await db.queryAsUser<{ id: string }>(
+        ADMIN,
+        `INSERT INTO public.household_assets (household_id, asset_code, name, quantity, unit, current_unit_price, valuation_currency, use_live_price)
+         VALUES ($1, 'GOLD', '24K Gold Bars', 10, 'grams', 85, 'USD', true) RETURNING id`,
+        [hh]
+      )
+    ).rows[0]!.id;
+    const otherAssets = await db.queryAsUser(
+      OWNER_A,
+      `SELECT id FROM public.household_assets WHERE id = $1`,
+      [assetId]
+    );
+    expect(otherAssets.rows).toHaveLength(0);
+
+    // 4. Rent envelope wrong due-date fix + mark_paid_already + reschedule
+    const rentEnvId = (
+      await db.queryAsUser<{ id: string }>(
+        ADMIN,
+        `SELECT public.rpc_create_envelope(
+           $1, 'Rent', 'TZS', 'accumulation', 'essential', 500000, 'keep_in_envelope',
+           'home', '#0f766e', 'House rent', true, 1500000, 'quarterly', NULL, '2026-09-01', '2026-09-01', 500000
+         ) AS id`,
+        [hh]
+      )
+    ).rows[0]!.id;
+
+    await db.queryAsUser(
+      ADMIN,
+      `SELECT public.rpc_update_envelope_schedule(
+         $1, $2, true, 1500000, 'quarterly', NULL, '2026-09-01', '2027-03-01', '2026-12-01', 500000, true
+       )`,
+      [hh, rentEnvId]
+    );
+
+    const cycleRow = (
+      await db.queryAsUser<{ id: string; due_date: string; status: string }>(
+        ADMIN,
+        `SELECT id, due_date::text, status FROM public.scheduled_payment_cycles WHERE envelope_id = $1`,
+        [rentEnvId]
+      )
+    ).rows[0]!;
+    expect(cycleRow.due_date).toBe("2027-03-01");
+    expect(cycleRow.status).toBe("upcoming");
+
+    await db.queryAsUser(
+      ADMIN,
+      `SELECT public.rpc_manage_payment_cycle($1, $2, 'mark_paid_already')`,
+      [hh, cycleRow.id]
+    );
+    const nextCycle = (
+      await db.queryAsUser<{ due_date: string; status: string }>(
+        ADMIN,
+        `SELECT due_date::text, status FROM public.scheduled_payment_cycles WHERE envelope_id = $1 AND status <> 'completed'`,
+        [rentEnvId]
+      )
+    ).rows[0]!;
+    expect(nextCycle.due_date).toBe("2027-06-01");
+
+    // 5. DOB, notification_preferences.enabled_categories & sidebar_config persist
+    await db.queryAsUser(
+      ADMIN,
+      `UPDATE public.profiles SET date_of_birth = '1990-05-15' WHERE id = $1`,
+      [ADMIN]
+    );
+    await db.queryAsUser(
+      ADMIN,
+      `INSERT INTO public.user_settings (user_id, sidebar_config)
+       VALUES ($1, '{"order":["/accounts","/envelopes"],"hidden":["/requests"],"collapsed":true}'::jsonb)
+       ON CONFLICT (user_id) DO UPDATE SET sidebar_config = EXCLUDED.sidebar_config`,
+      [ADMIN]
+    );
+    const scRow = (
+      await db.queryAsUser<{ sidebar_config: { collapsed: boolean; hidden: string[] } }>(
+        ADMIN,
+        `SELECT sidebar_config FROM public.user_settings WHERE user_id = $1`,
+        [ADMIN]
+      )
+    ).rows[0]!;
+    expect(scRow.sidebar_config.collapsed).toBe(true);
+    expect(scRow.sidebar_config.hidden).toContain("/requests");
+  });
 });

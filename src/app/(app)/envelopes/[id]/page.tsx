@@ -11,7 +11,10 @@ import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { formatMoney } from "@/lib/finance/money";
 import { calculateScheduledFunding } from "@/lib/finance/calculators";
-import { EnvelopeDetailActions } from "@/components/envelopes/envelope-detail-actions";
+import {
+  EnvelopeDetailActions,
+  ScheduledCyclesManager,
+} from "@/components/envelopes/envelope-detail-actions";
 import type { EnvelopePriority, PaymentInterval } from "@/lib/finance/types";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 
@@ -127,8 +130,25 @@ export default async function EnvelopeDetailPage({
             icon: String(env.icon ?? "wallet"),
             color: String(env.color ?? "#0f766e"),
             priority: env.priority as EnvelopePriority,
+            envelope_type: env.envelope_type as "monthly" | "accumulation" | "flexible",
+            rollover_rule: env.rollover_rule as "return_to_pool" | "keep_in_envelope" | "custom",
             monthly_target: String(env.monthly_target ?? "0"),
+            scheduled_funding_enabled: Boolean(env.scheduled_funding_enabled),
           }}
+          schedule={
+            schedRes.data
+              ? {
+                  target_payment_amount: String(schedRes.data.target_payment_amount),
+                  payment_interval: schedRes.data.payment_interval as PaymentInterval,
+                  custom_interval_months:
+                    (schedRes.data.custom_interval_months as number | null) ?? null,
+                  first_payment_date: String(schedRes.data.first_payment_date),
+                  next_payment_date: String(schedRes.data.next_payment_date),
+                  funding_start_date: String(schedRes.data.funding_start_date),
+                  monthly_contribution: String(schedRes.data.monthly_contribution),
+                }
+              : null
+          }
         />
       </div>
 
@@ -193,32 +213,18 @@ export default async function EnvelopeDetailPage({
               </div>
             </div>
 
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Due Date</TableHead>
-                  <TableHead>Target</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead>Paid At</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {(cyclesRes.data ?? []).map((c) => (
-                  <TableRow key={c.id as string}>
-                    <TableCell>{formatShortDate(c.due_date as string)}</TableCell>
-                    <TableCell className="tabular-nums">{formatMoney(String(c.target_amount), c.currency as string)}</TableCell>
-                    <TableCell>
-                      <Badge variant={c.status === "completed" ? "success" : c.status === "overdue" ? "destructive" : "info"}>
-                        {c.status as string}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-muted-foreground">
-                      {c.paid_at ? formatShortDate(c.paid_at as string) : "—"}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
+            <ScheduledCyclesManager
+              householdId={ctx.household.id}
+              canManage={canPerform(ctx.membership, "manage_envelopes")}
+              cycles={(cyclesRes.data ?? []).map((c) => ({
+                id: String(c.id),
+                due_date: String(c.due_date),
+                target_amount: String(c.target_amount),
+                currency: String(c.currency),
+                status: String(c.status),
+                paid_at: (c.paid_at as string | null) ?? null,
+              }))}
+            />
           </CardContent>
         </Card>
       ) : null}
