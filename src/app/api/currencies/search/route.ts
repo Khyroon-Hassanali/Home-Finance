@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
 import { CURRENCIES } from "@/lib/finance/money";
 
 export interface CurrencySearchItem {
@@ -47,6 +48,12 @@ export async function GET(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }
+
+    const rl = checkRateLimit(`ccy-search:${getClientIp(request)}:${user.id}`, {
+      limit: 120,
+      windowMs: 5 * 60 * 1000,
+    });
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
 
     const url = new URL(request.url);
     const kind = url.searchParams.get("kind") === "crypto" ? "crypto" : "fiat";

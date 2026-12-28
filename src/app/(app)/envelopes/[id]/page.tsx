@@ -6,6 +6,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { formatMoney } from "@/lib/finance/money";
@@ -22,6 +23,7 @@ export default async function EnvelopeDetailPage({
   const { id } = await params;
   const ctx = await getActiveHouseholdContext();
   if (!ctx) redirect("/onboarding");
+  if (!isSectionVisible(ctx, "envelopes")) redirect("/dashboard");
 
   const supabase = await createServerSupabaseClient();
   const { data: env } = await supabase

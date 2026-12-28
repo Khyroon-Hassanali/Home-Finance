@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
@@ -8,6 +9,7 @@ import { TimelineClient } from "@/components/timeline/timeline-client";
 export default async function TimelinePage() {
   const ctx = await getActiveHouseholdContext();
   if (!ctx) redirect("/onboarding");
+  if (!isSectionVisible(ctx, "timeline")) redirect("/dashboard");
 
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;

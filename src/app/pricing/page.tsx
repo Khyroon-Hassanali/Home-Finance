@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { PricingGrid } from "@/components/marketing/pricing-grid";
+import { getVisitorLocaleData } from "@/lib/marketing/visitor-locale";
 import { createServerSupabaseClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 import { DEFAULT_PLANS, normalizePlanRow, type SubscriptionPlan } from "@/lib/saas/plans";
 
@@ -22,6 +23,8 @@ export default async function PricingPage() {
       plans = data.map((row) => normalizePlanRow(row as Record<string, unknown>));
     }
   }
+
+  const visitor = await getVisitorLocaleData();
 
   return (
     <div className="min-h-screen flex flex-col bg-background">
@@ -58,7 +61,7 @@ export default async function PricingPage() {
           </p>
         </div>
 
-        <PricingGrid plans={plans} mode="public" />
+        <PricingGrid plans={plans} mode="public" defaultCurrency={visitor.pricingCurrency} />
 
         <div className="rounded-xl border border-border bg-secondary/40 p-6 text-center space-y-2 max-w-2xl mx-auto">
           <p className="text-sm font-semibold">One subscription license per household</p>

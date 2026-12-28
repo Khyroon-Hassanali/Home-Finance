@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
@@ -11,6 +12,7 @@ import {
 export default async function SavingsPage() {
   const ctx = await getActiveHouseholdContext();
   if (!ctx) redirect("/onboarding");
+  if (!isSectionVisible(ctx, "savings")) redirect("/dashboard");
 
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;

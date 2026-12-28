@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { RequestsClient } from "@/components/requests/requests-client";
@@ -7,6 +8,7 @@ import { RequestsClient } from "@/components/requests/requests-client";
 export default async function RequestsPage() {
   const ctx = await getActiveHouseholdContext();
   if (!ctx) redirect("/onboarding");
+  if (!isSectionVisible(ctx, "requests")) redirect("/dashboard");
 
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;

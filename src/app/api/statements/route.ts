@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
 
 const querySchema = z.object({
@@ -71,6 +72,12 @@ export async function GET(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }
+
+    const rl = checkRateLimit(`statements:${getClientIp(request)}:${user.id}`, {
+      limit: 120,
+      windowMs: 5 * 60 * 1000,
+    });
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
 
     const { data: isMember } = await supabase.rpc("is_household_member", {
       p_household_id: householdId,

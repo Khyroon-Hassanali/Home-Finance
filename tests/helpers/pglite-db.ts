@@ -18,6 +18,7 @@ const MIGRATION_FILES = [
   "0013_per_household_licensing_and_custom_plans.sql",
   "0014_declared_cryptos_and_catalog.sql",
   "0015_statements_account_types_visibility_and_fees.sql",
+  "0016_security_hardening_and_transparent_pricing.sql",
 ];
 
 export interface TestDb {

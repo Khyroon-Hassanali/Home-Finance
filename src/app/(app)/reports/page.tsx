@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { isSectionVisible } from "@/lib/household/visibility";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   REPORT_DEFINITIONS,
@@ -16,6 +17,7 @@ export default async function ReportsPage({
   const params = await searchParams;
   const ctx = await getActiveHouseholdContext();
   if (!ctx) redirect("/onboarding");
+  if (!isSectionVisible(ctx, "reports")) redirect("/dashboard");
 
   const validKey = REPORT_DEFINITIONS.some((d) => d.key === params.report)
     ? (params.report as ReportKey)

@@ -266,16 +266,28 @@ export function ExpensesClient({
       const supabase = createClient();
       let receiptPath: string | null = null;
 
+      let uploadedMeta: { fileName: string; mimeType: string; sizeBytes: number } | null = null;
       if (receiptFile) {
-        const safeName = receiptFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-        const storagePath = `${householdId}/${crypto.randomUUID()}-${safeName}`;
-        const { error: uploadErr } = await supabase.storage
-          .from("receipts")
-          .upload(storagePath, receiptFile, { upsert: false });
-        if (uploadErr) {
-          toast.warning(`Expense will save without receipt (storage upload failed: ${uploadErr.message})`);
+        const fd = new FormData();
+        fd.append("householdId", householdId);
+        fd.append("file", receiptFile);
+        const upRes = await fetch("/api/receipts/upload", { method: "POST", body: fd });
+        const upBody = (await upRes.json()) as {
+          storagePath?: string;
+          fileName?: string;
+          mimeType?: string;
+          sizeBytes?: number;
+          error?: string;
+        };
+        if (!upRes.ok || !upBody.storagePath) {
+          toast.warning(`Expense will save without receipt (${upBody.error ?? "upload failed"})`);
         } else {
-          receiptPath = storagePath;
+          receiptPath = upBody.storagePath;
+          uploadedMeta = {
+            fileName: upBody.fileName ?? receiptFile.name,
+            mimeType: upBody.mimeType ?? receiptFile.type,
+            sizeBytes: upBody.sizeBytes ?? receiptFile.size,
+          };
         }
       }
 
@@ -307,15 +319,15 @@ export function ExpensesClient({
             : 0,
       });
 
-      if (receiptPath) {
+      if (receiptPath && uploadedMeta) {
         await supabase.from("attachments").insert({
           household_id: householdId,
           entity_type: "expense",
           entity_id: expenseId,
           storage_path: receiptPath,
-          file_name: receiptFile!.name,
-          mime_type: receiptFile!.type,
-          size_bytes: receiptFile!.size,
+          file_name: uploadedMeta.fileName,
+          mime_type: uploadedMeta.mimeType,
+          size_bytes: uploadedMeta.sizeBytes,
           uploaded_by: userId,
         });
       }

@@ -51,6 +51,7 @@ import {
 } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CurrencyMultiSelect } from "@/components/settings/currency-multi-select";
+import { MfaTotpCard } from "@/components/settings/mfa-totp-card";
 import { BillingClient } from "@/components/billing/billing-client";
 import { createClient } from "@/lib/supabase/client";
 import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
@@ -1490,6 +1491,8 @@ export function SettingsClient({
               </div>
             </CardContent>
           </Card>
+
+          <MfaTotpCard />
         </TabsContent>
       </Tabs>
     </div>

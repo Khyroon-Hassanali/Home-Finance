@@ -17,9 +17,11 @@ import { VellumLogo } from "@/components/brand/vellum-brand";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { PricingGrid } from "./pricing-grid";
 import type { SubscriptionPlan } from "@/lib/saas/plans";
+import type { VisitorSampleFolio } from "@/lib/marketing/visitor-locale";
 
 interface LandingPageProps {
   plans: SubscriptionPlan[];
+  sampleFolio?: VisitorSampleFolio;
 }
 
 const HIGHLIGHTS = [
@@ -88,7 +90,15 @@ const FAQS = [
   },
 ];
 
-export function LandingPage({ plans }: LandingPageProps) {
+export function LandingPage({ plans, sampleFolio }: LandingPageProps) {
+  const defaultPricingCcy = sampleFolio?.pricingCurrency ?? "USD";
+  const reserveForeign = sampleFolio?.reserve.foreignFormatted ?? "$ 2,450.00";
+  const reserveLocal = sampleFolio?.reserve.localEquivalentLine;
+  const groceriesSpent = sampleFolio?.groceriesSpent ?? "$ 30.00";
+  const custodyRem = sampleFolio?.custodyRemaining ?? "$ 9.00";
+  const sideForeign = sampleFolio?.sideIncome.foreignFormatted ?? "€ 420.00";
+  const sideLocal = sampleFolio?.sideIncome.localEquivalentLine;
+  const localBadge = sampleFolio?.localCurrency ?? "USD";
   return (
     <div className="min-h-screen flex flex-col bg-background">
       {/* Header */}
@@ -182,14 +192,16 @@ export function LandingPage({ plans }: LandingPageProps) {
                   <div className="flex items-baseline justify-between border-b border-border pb-4">
                     <div>
                       <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
-                        USD Reserve Account
+                        Foreign Reserve Account
                       </p>
                       <p className="text-2xl font-semibold tabular-nums text-foreground mt-0.5">
-                        $ 2,450.00
+                        {reserveForeign}
                       </p>
-                      <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums mt-0.5">
-                        ≈ TSh 6,492,500.00 (1 USD = 2,650.00 TZS)
-                      </p>
+                      {reserveLocal ? (
+                        <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                          {reserveLocal}
+                        </p>
+                      ) : null}
                     </div>
                     <Wallet className="h-5 w-5 text-[#A4854D]" />
                   </div>
@@ -198,9 +210,11 @@ export function LandingPage({ plans }: LandingPageProps) {
                     <div className="flex items-center justify-between">
                       <div>
                         <p className="font-medium text-foreground">Groceries Cash Mission</p>
-                        <p className="text-xs text-muted-foreground">22,000 remaining in custody</p>
+                        <p className="text-xs text-muted-foreground">
+                          {custodyRem} remaining in custody ({localBadge})
+                        </p>
                       </div>
-                      <span className="tabular-nums font-medium">TSh 78,000</span>
+                      <span className="tabular-nums font-medium">{groceriesSpent}</span>
                     </div>
                     <div className="flex items-center justify-between border-t border-border/70 pt-3">
                       <div>
@@ -208,10 +222,12 @@ export function LandingPage({ plans }: LandingPageProps) {
                         <p className="text-xs text-muted-foreground">Private — owner only</p>
                       </div>
                       <div className="text-right">
-                        <p className="tabular-nums font-medium">€ 420.00</p>
-                        <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
-                          ≈ TSh 1,210,440.00
-                        </p>
+                        <p className="tabular-nums font-medium">{sideForeign}</p>
+                        {sideLocal ? (
+                          <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
+                            {sideLocal}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
                     <div className="flex items-center justify-between border-t border-border/70 pt-3">
@@ -318,7 +334,7 @@ export function LandingPage({ plans }: LandingPageProps) {
             </p>
           </div>
 
-          <PricingGrid plans={plans} mode="public" />
+          <PricingGrid plans={plans} mode="public" defaultCurrency={defaultPricingCcy} />
         </section>
 
         {/* FAQ */}

@@ -82,3 +82,11 @@ export function normalizeHiddenFeatures(raw: unknown): HiddenFeatures {
     ),
   };
 }
+
+export function isSectionVisible(
+  ctx: { isSuperAdmin: boolean; hiddenFeatures: HiddenFeatures },
+  sectionKey: string
+): boolean {
+  if (ctx.isSuperAdmin) return true;
+  return !ctx.hiddenFeatures.hidden_sections.includes(sectionKey);
+}

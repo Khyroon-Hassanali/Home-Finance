@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { CustodyClient } from "@/components/custody/custody-client";
@@ -7,6 +8,7 @@ import { CustodyClient } from "@/components/custody/custody-client";
 export default async function CustodyPage() {
   const ctx = await getActiveHouseholdContext();
   if (!ctx) redirect("/onboarding");
+  if (!isSectionVisible(ctx, "custody")) redirect("/dashboard");
 
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;

@@ -3,6 +3,8 @@ import ExcelJS from "exceljs";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
+import { isSectionVisible, normalizeHiddenFeatures } from "@/lib/household/visibility";
 import { canPerform, type HouseholdRole } from "@/lib/auth/permissions";
 import {
   REPORT_DEFINITIONS,
@@ -28,9 +30,15 @@ export async function GET(
     return NextResponse.json({ error: "Authentication required" }, { status: 401 });
   }
 
+  const rl = checkRateLimit(`export:${getClientIp(request)}:${user.id}`, {
+    limit: 20,
+    windowMs: 10 * 60 * 1000,
+  });
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
+
   const { data: membership } = await supabase
     .from("household_members")
-    .select("household_id, role, status, permissions, households(name, base_currency)")
+    .select("household_id, role, is_super_admin, status, permissions, households(name, base_currency, created_by, hidden_features)")
     .eq("user_id", user.id)
     .eq("status", "active")
     .limit(1)
@@ -38,6 +46,24 @@ export async function GET(
 
   if (!membership || !membership.households) {
     return NextResponse.json({ error: "No active household" }, { status: 403 });
+  }
+
+  const hhMeta = (Array.isArray(membership.households) ? membership.households[0] : membership.households) as {
+    name: string;
+    base_currency: string;
+    created_by?: string;
+    hidden_features?: unknown;
+  };
+  const isSuperAdmin =
+    Boolean((membership as { is_super_admin?: boolean }).is_super_admin) ||
+    hhMeta.created_by === user.id;
+  if (
+    !isSectionVisible(
+      { isSuperAdmin, hiddenFeatures: normalizeHiddenFeatures(hhMeta.hidden_features) },
+      "reports"
+    )
+  ) {
+    return NextResponse.json({ error: "Forbidden: reports are hidden by the Super Admin." }, { status: 403 });
   }
 
   const allowed = canPerform(

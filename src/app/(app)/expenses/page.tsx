@@ -1,5 +1,6 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
@@ -13,6 +14,7 @@ export default async function ExpensesPage({
   const params = await searchParams;
   const ctx = await getActiveHouseholdContext();
   if (!ctx) redirect("/onboarding");
+  if (!isSectionVisible(ctx, "expenses")) redirect("/dashboard");
 
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;

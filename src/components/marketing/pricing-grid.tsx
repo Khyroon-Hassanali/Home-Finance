@@ -412,16 +412,6 @@ export function PricingGrid({
 
             <div className="space-y-2 border-t border-border/80 pt-3 text-xs tabular-nums">
               <div className="flex justify-between text-muted-foreground">
-                <span>Platform base fee</span>
-                <span>
-                  {formatMoneyAmount(
-                    currency === "TZS" ? customQuote.baseTzs : customQuote.baseUsd,
-                    currency
-                  )}
-                  /mo
-                </span>
-              </div>
-              <div className="flex justify-between text-muted-foreground">
                 <span>
                   {customQuote.members} {customQuote.members === 1 ? "user" : "users"}
                 </span>
@@ -457,6 +447,10 @@ export function PricingGrid({
                   /mo
                 </span>
               </div>
+              <div className="flex justify-between text-muted-foreground">
+                <span>Platform base fee</span>
+                <span className="text-success font-medium">Included (Free)</span>
+              </div>
               {interval === "annual" ? (
                 <div className="flex justify-between font-medium text-foreground border-t border-border/60 pt-2">
                   <span>Annual total (10 × monthly)</span>
@@ -465,14 +459,14 @@ export function PricingGrid({
               ) : null}
             </div>
 
-            {customQuote.suggestedFixedPlanCode ? (
+            {customQuote.matchedFixedPlanCode ? (
               <p className="rounded-lg border border-primary/25 bg-accent/50 px-3 py-2 text-[11px] text-foreground">
-                Tip:{" "}
+                Exact match for the{" "}
                 <strong>
-                  {FIXED_PLAN_LABELS[customQuote.suggestedFixedPlanCode] ??
-                    customQuote.suggestedFixedPlanCode}
+                  {FIXED_PLAN_LABELS[customQuote.matchedFixedPlanCode] ??
+                    customQuote.matchedFixedPlanCode}
                 </strong>{" "}
-                already covers this capacity for less as a bundled plan.
+                plan — exact same price, zero markup.
               </p>
             ) : null}
 

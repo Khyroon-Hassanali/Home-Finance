@@ -78,7 +78,7 @@ export interface CustomPlanQuote {
   envelopesTzs: number;
   monthlyTzs: number;
   annualTzs: number;
-  suggestedFixedPlanCode: "personal" | "household" | "family_plus" | null;
+  matchedFixedPlanCode: "personal" | "household" | "family_plus" | null;
 }
 
 export const CUSTOM_PLAN_BOUNDS = {
@@ -87,9 +87,14 @@ export const CUSTOM_PLAN_BOUNDS = {
   envelopes: { min: 1, max: 200, default: 15 },
 } as const;
 
+/**
+ * Transparent zero-base-fee pricing aligned 1:1 with every fixed plan:
+ *   USD: $1.00/user + $0.50/account + $0.25/envelope per month (annual = 10 × monthly)
+ *   TZS: TSh 2,000/user + TSh 1,000/account + TSh 500/envelope per month (annual = 10 × monthly)
+ */
 export const CUSTOM_PLAN_RATES = {
-  usd: { base: 2.0, perMember: 1.5, perAccount: 0.4, perEnvelope: 0.15 },
-  tzs: { base: 3500, perMember: 2500, perAccount: 750, perEnvelope: 300 },
+  usd: { base: 0, perMember: 1.0, perAccount: 0.5, perEnvelope: 0.25 },
+  tzs: { base: 0, perMember: 2000, perAccount: 1000, perEnvelope: 500 },
 } as const;
 
 export const TRIAL_DURATION_DAYS = 14;
@@ -131,8 +136,8 @@ export const DEFAULT_PLANS: SubscriptionPlan[] = [
     name: "Starter",
     tagline:
       "Essential household budgeting for one person with clean envelopes or budgets.",
-    monthly_price_usd: 3.99,
-    annual_price_usd: 39,
+    monthly_price_usd: 3.5,
+    annual_price_usd: 35,
     monthly_price_tzs: 7000,
     annual_price_tzs: 70000,
     max_members: 1,
@@ -158,8 +163,8 @@ export const DEFAULT_PLANS: SubscriptionPlan[] = [
     name: "Pro",
     tagline:
       "Shared household stewardship with cash custody, reimbursements, and dual approvals.",
-    monthly_price_usd: 8.99,
-    annual_price_usd: 89,
+    monthly_price_usd: 8,
+    annual_price_usd: 80,
     monthly_price_tzs: 16000,
     annual_price_tzs: 160000,
     max_members: 3,
@@ -185,10 +190,10 @@ export const DEFAULT_PLANS: SubscriptionPlan[] = [
     name: "Family",
     tagline:
       "Expanded capacity for growing families and multi-currency homes under one roof.",
-    monthly_price_usd: 16.99,
-    annual_price_usd: 169,
-    monthly_price_tzs: 30000,
-    annual_price_tzs: 300000,
+    monthly_price_usd: 18,
+    annual_price_usd: 180,
+    monthly_price_tzs: 36000,
+    annual_price_tzs: 360000,
     max_members: 7,
     max_accounts: 12,
     max_envelopes: 20,
@@ -211,22 +216,22 @@ export const DEFAULT_PLANS: SubscriptionPlan[] = [
     code: "custom",
     name: "Custom",
     tagline:
-      "Configure the exact users, accounts, and envelopes your household needs.",
-    monthly_price_usd: 5.2,
-    annual_price_usd: 52,
-    monthly_price_tzs: 9500,
-    annual_price_tzs: 95000,
+      "Build the exact plan you need — pay only for your users, accounts, and envelopes.",
+    monthly_price_usd: 3.5,
+    annual_price_usd: 35,
+    monthly_price_tzs: 7000,
+    annual_price_tzs: 70000,
     max_members: 1,
     max_accounts: 2,
     max_envelopes: 6,
     max_households: 1,
     features: {
       highlights: [
-        "Choose 1 to 50 household users",
-        "Choose 1 to 100 financial accounts",
-        "Choose 1 to 200 envelopes or category budgets",
-        "1 household per subscription license",
-        "Instant fee calculation in USD or TZS",
+        "Choose 1 to 50 household users ($1/mo each)",
+        "Choose 1 to 100 financial accounts ($0.50/mo each)",
+        "Choose 1 to 200 envelopes/budgets ($0.25/mo each)",
+        "Zero hidden base fee · 1 household per license",
+        "Instant live fee calculation in USD or TZS",
         "Includes all Vellum modules, approvals & exports",
       ],
     },
@@ -273,16 +278,16 @@ export function calculateCustomPlanPrice(selection: CustomPlanSelection): Custom
   const membersTzs = members * CUSTOM_PLAN_RATES.tzs.perMember;
   const accountsTzs = accounts * CUSTOM_PLAN_RATES.tzs.perAccount;
   const envelopesTzs = envelopes * CUSTOM_PLAN_RATES.tzs.perEnvelope;
-  const monthlyTzs = Math.round((baseTzs + membersTzs + accountsTzs + envelopesTzs) / 500) * 500;
+  const monthlyTzs = baseTzs + membersTzs + accountsTzs + envelopesTzs;
   const annualTzs = monthlyTzs * 10;
 
-  let suggestedFixedPlanCode: "personal" | "household" | "family_plus" | null = null;
-  if (members <= 1 && accounts <= 2 && envelopes <= 6 && monthlyUsd > 3.99) {
-    suggestedFixedPlanCode = "personal";
-  } else if (members <= 3 && accounts <= 5 && envelopes <= 10 && monthlyUsd > 8.99) {
-    suggestedFixedPlanCode = "household";
-  } else if (members <= 7 && accounts <= 12 && envelopes <= 20 && monthlyUsd > 16.99) {
-    suggestedFixedPlanCode = "family_plus";
+  let matchedFixedPlanCode: "personal" | "household" | "family_plus" | null = null;
+  if (members === 1 && accounts === 2 && envelopes === 6) {
+    matchedFixedPlanCode = "personal";
+  } else if (members === 3 && accounts === 5 && envelopes === 10) {
+    matchedFixedPlanCode = "household";
+  } else if (members === 7 && accounts === 12 && envelopes === 20) {
+    matchedFixedPlanCode = "family_plus";
   }
 
   return {
@@ -301,7 +306,7 @@ export function calculateCustomPlanPrice(selection: CustomPlanSelection): Custom
     envelopesTzs,
     monthlyTzs,
     annualTzs,
-    suggestedFixedPlanCode,
+    matchedFixedPlanCode,
   };
 }
 

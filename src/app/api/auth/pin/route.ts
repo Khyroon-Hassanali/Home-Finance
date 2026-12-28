@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
 import {
   LOCKOUT_MINUTES,
   MAX_PIN_ATTEMPTS,
@@ -65,6 +66,12 @@ export async function POST(request: NextRequest) {
     data: { user },
   } = await supabase.auth.getUser();
   if (!user) return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+
+  const rl = checkRateLimit(`pin:${getClientIp(request)}:${user.id}`, {
+    limit: 20,
+    windowMs: 15 * 60 * 1000,
+  });
+  if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
 
   const body = await request.json().catch(() => null);
   const parsed = actionSchema.safeParse(body);

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 import { LandingPage } from "@/components/marketing/landing-page";
+import { getVisitorLocaleData } from "@/lib/marketing/visitor-locale";
 import { DEFAULT_PLANS, normalizePlanRow, type SubscriptionPlan } from "@/lib/saas/plans";
 
 export default async function HomePage({
@@ -48,5 +49,7 @@ export default async function HomePage({
     }
   }
 
-  return <LandingPage plans={plans} />;
+  const sampleFolio = await getVisitorLocaleData();
+
+  return <LandingPage plans={plans} sampleFolio={sampleFolio} />;
 }

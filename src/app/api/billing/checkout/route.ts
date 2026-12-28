@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
 import {
   calculateCustomPlanPrice,
   CUSTOM_PLAN_BOUNDS,
@@ -97,6 +98,12 @@ export async function POST(request: Request) {
     if (!user) {
       return NextResponse.json({ error: "Authentication required." }, { status: 401 });
     }
+
+    const rl = checkRateLimit(`checkout:${getClientIp(request)}:${user.id}`, {
+      limit: 15,
+      windowMs: 15 * 60 * 1000,
+    });
+    if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
 
     const { data: canManage } = await supabase.rpc("has_household_permission", {
       p_household_id: householdId,

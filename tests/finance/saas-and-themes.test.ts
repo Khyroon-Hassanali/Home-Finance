@@ -6,6 +6,7 @@ import {
   DEFAULT_PLANS,
 } from "@/lib/saas/plans";
 import { getAvailableAccountTypesForCountry } from "@/lib/finance/countries";
+import { checkRateLimit } from "@/lib/security/rate-limit";
 import { getBudgetSectionLabel, normalizeHouseholdModules } from "@/lib/household/modules";
 import { formatBaseEquivalent } from "@/lib/finance/money";
 
@@ -573,30 +574,38 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
   it("calculates Custom plan fees accurately and enforces founder-activated custom quotas", async () => {
     const FOUNDER_ID = "10000000-0000-4000-8000-0000000000f1";
 
-    // Unit checks on calculator
+    // Unit checks on transparent zero-base-fee calculator
     const starterSized = calculateCustomPlanPrice({ members: 1, accounts: 2, envelopes: 6 });
-    expect(starterSized.monthlyUsd).toBe(5.2);
-    expect(starterSized.suggestedFixedPlanCode).toBe("personal");
+    expect(starterSized.monthlyUsd).toBe(3.5);
+    expect(starterSized.annualUsd).toBe(35);
+    expect(starterSized.monthlyTzs).toBe(7000);
+    expect(starterSized.matchedFixedPlanCode).toBe("personal");
+
+    const proSized = calculateCustomPlanPrice({ members: 3, accounts: 5, envelopes: 10 });
+    expect(proSized.monthlyUsd).toBe(8);
+    expect(proSized.annualUsd).toBe(80);
+    expect(proSized.monthlyTzs).toBe(16000);
+    expect(proSized.matchedFixedPlanCode).toBe("household");
+
+    const familySized = calculateCustomPlanPrice({ members: 7, accounts: 12, envelopes: 20 });
+    expect(familySized.monthlyUsd).toBe(18);
+    expect(familySized.annualUsd).toBe(180);
+    expect(familySized.monthlyTzs).toBe(36000);
+    expect(familySized.matchedFixedPlanCode).toBe("family_plus");
 
     const customQuote = calculateCustomPlanPrice({ members: 5, accounts: 8, envelopes: 15 });
-    // USD: 2 + 7.5 + 3.2 + 2.25 = 14.95/mo, 149.5/yr
-    expect(customQuote.monthlyUsd).toBe(14.95);
-    expect(customQuote.annualUsd).toBe(149.5);
-    // TZS: 3500 + 12500 + 6000 + 4500 = 26500/mo, 265000/yr
-    expect(customQuote.monthlyTzs).toBe(26500);
-    expect(customQuote.annualTzs).toBe(265000);
-    // $14.95 < Family ($16.99), so custom is genuinely cheaper than Family here
-    expect(customQuote.suggestedFixedPlanCode).toBeNull();
-
-    const familySized = calculateCustomPlanPrice({ members: 6, accounts: 10, envelopes: 18 });
-    // USD: 2 + 9 + 4 + 2.7 = 17.70 > Family ($16.99)
-    expect(familySized.monthlyUsd).toBe(17.7);
-    expect(familySized.suggestedFixedPlanCode).toBe("family_plus");
+    // USD: 5*1 + 8*0.5 + 15*0.25 = 12.75/mo, 127.5/yr
+    expect(customQuote.monthlyUsd).toBe(12.75);
+    expect(customQuote.annualUsd).toBe(127.5);
+    // TZS: 5*2000 + 8*1000 + 15*500 = 25500/mo, 255000/yr
+    expect(customQuote.monthlyTzs).toBe(25500);
+    expect(customQuote.annualTzs).toBe(255000);
+    expect(customQuote.matchedFixedPlanCode).toBeNull();
 
     const largeQuote = calculateCustomPlanPrice({ members: 10, accounts: 15, envelopes: 30 });
-    expect(largeQuote.monthlyUsd).toBe(27.5);
-    expect(largeQuote.annualUsd).toBe(275);
-    expect(largeQuote.suggestedFixedPlanCode).toBeNull();
+    expect(largeQuote.monthlyUsd).toBe(25);
+    expect(largeQuote.annualUsd).toBe(250);
+    expect(largeQuote.matchedFixedPlanCode).toBeNull();
 
     // Clamping bounds check
     const clamped = calculateCustomPlanPrice({ members: 0, accounts: 999, envelopes: 999 });
@@ -687,8 +696,8 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     expect(activeCustom.rows[0]?.custom_max_members).toBe(5);
     expect(activeCustom.rows[0]?.custom_max_accounts).toBe(8);
     expect(activeCustom.rows[0]?.custom_max_envelopes).toBe(15);
-    expect(Number(activeCustom.rows[0]?.custom_monthly_price_usd)).toBe(14.95);
-    expect(Number(activeCustom.rows[0]?.custom_monthly_price_tzs)).toBe(26500);
+    expect(Number(activeCustom.rows[0]?.custom_monthly_price_usd)).toBe(12.75);
+    expect(Number(activeCustom.rows[0]?.custom_monthly_price_tzs)).toBe(25500);
 
     // Household B can now create 8 accounts and 15 envelopes up to its custom cap
     for (let i = 1; i <= 8; i++) {
@@ -1167,5 +1176,54 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
       [hh, emptyEnvId]
     );
     expect(delEnv.rows[0]?.outcome).toBe("deleted");
+
+    // 0016 security checks: Regular Admin CANNOT see hidden account's ledger_accounts, entries, or transactions
+    const regLedgerAccs = await db.queryAsUser<{ id: string }>(
+      REG_ADMIN,
+      `SELECT id FROM public.ledger_accounts WHERE id = $1`,
+      [momoLedger]
+    );
+    expect(regLedgerAccs.rows).toHaveLength(0);
+
+    const regLedgerEntries = await db.queryAsUser(
+      REG_ADMIN,
+      `SELECT id FROM public.ledger_entries WHERE ledger_account_id = $1`,
+      [momoLedger]
+    );
+    expect(regLedgerEntries.rows).toHaveLength(0);
+
+    const regHiddenTxs = await db.queryAsUser(
+      REG_ADMIN,
+      `SELECT id FROM public.ledger_transactions WHERE source_ledger_account_id = $1 OR destination_ledger_account_id = $1`,
+      [momoLedger]
+    );
+    expect(regHiddenTxs.rows).toHaveLength(0);
+
+    // Super Admin still sees hidden account's ledger entries
+    const saLedgerEntries = await db.queryAsUser(
+      SA,
+      `SELECT id FROM public.ledger_entries WHERE ledger_account_id = $1`,
+      [momoLedger]
+    );
+    expect(saLedgerEntries.rows.length).toBeGreaterThan(0);
+
+    // Email-bound invitation rejects acceptance from a mismatched email
+    const STRANGER = "10000000-0000-4000-8000-0000000000d9";
+    await db.seedUser(STRANGER, "Stranger", "stranger@example.com");
+    const invBound = await db.queryAsUser<{ token: string }>(
+      SA,
+      `INSERT INTO public.household_invitations (household_id, email, role, invited_by)
+       VALUES ($1, 'specific-invitee@example.com', 'member', $2) RETURNING token`,
+      [hh, SA]
+    );
+    await expect(
+      db.queryAsUser(STRANGER, `SELECT public.rpc_accept_invitation($1)`, [invBound.rows[0]!.token])
+    ).rejects.toThrow(/different email address/i);
+
+    // Rate limiter enforces sliding window
+    const rlKey = `test-rl-${Date.now()}`;
+    expect(checkRateLimit(rlKey, { limit: 2, windowMs: 60_000 }).allowed).toBe(true);
+    expect(checkRateLimit(rlKey, { limit: 2, windowMs: 60_000 }).allowed).toBe(true);
+    expect(checkRateLimit(rlKey, { limit: 2, windowMs: 60_000 }).allowed).toBe(false);
   });
 });
