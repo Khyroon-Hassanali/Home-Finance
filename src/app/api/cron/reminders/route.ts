@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import webpush from "web-push";
 import { addDays, format } from "date-fns";
 import { createServiceRoleClient } from "@/lib/supabase/server";
-import { sendRenewalReminderEmail } from "@/lib/email/billing";
+import { sendPaymentFailedEmail, sendRenewalReminderEmail } from "@/lib/email/billing";
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
@@ -259,6 +259,68 @@ export async function GET(request: NextRequest) {
               daysLeft: daysUntilRenewal,
               targetDate: String(activeSub.current_period_end),
               planLabel,
+              appOrigin,
+            });
+          } catch {
+            // Non-blocking
+          }
+        }
+      }
+    }
+
+    // 7. Past-Due 7-Day Grace Period Dunning Reminders
+    const { data: pastDueSub } = await supabase
+      .from("household_subscriptions")
+      .select("grace_period_ends_at")
+      .eq("household_id", hh.id)
+      .eq("status", "past_due")
+      .not("grace_period_ends_at", "is", null)
+      .maybeSingle();
+
+    if (pastDueSub?.grace_period_ends_at) {
+      const graceDaysLeft = Math.max(
+        0,
+        Math.ceil(
+          (new Date(String(pastDueSub.grace_period_ends_at)).getTime() - Date.now()) /
+            (1000 * 60 * 60 * 24)
+        )
+      );
+      if (graceDaysLeft === 6 || graceDaysLeft === 3 || graceDaysLeft === 1 || graceDaysLeft === 0) {
+        const { data: owners } = await supabase
+          .from("household_members")
+          .select("user_id, profiles(email)")
+          .eq("household_id", hh.id)
+          .eq("status", "active")
+          .eq("role", "owner");
+
+        const ownerEmails: string[] = [];
+        for (const o of owners ?? []) {
+          toInsert.push({
+            household_id: hh.id as string,
+            user_id: o.user_id as string,
+            category: "subscription",
+            title:
+              graceDaysLeft === 0
+                ? "Final day to resolve past-due payment"
+                : `Action required: ${graceDaysLeft} day${graceDaysLeft === 1 ? "" : "s"} left in grace period`,
+            body: `Update your payment method in Billing & Plan for ${hh.name} to avoid read-only mode.`,
+            action_url: "/settings?tab=billing",
+          });
+          const p = (Array.isArray(o.profiles) ? o.profiles[0] : o.profiles) as {
+            email?: string | null;
+          } | null;
+          if (p?.email) ownerEmails.push(p.email);
+        }
+
+        if (ownerEmails.length > 0) {
+          try {
+            const appOrigin = (
+              process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
+            ).replace(/\/+$/, "");
+            await sendPaymentFailedEmail({
+              to: Array.from(new Set(ownerEmails)),
+              householdName: hh.name as string,
+              graceDaysLeft,
               appOrigin,
             });
           } catch {

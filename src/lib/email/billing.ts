@@ -133,14 +133,25 @@ export async function sendPaymentFailedEmail(params: {
   householdName: string;
   amountFormatted?: string | null;
   invoiceUrl?: string | null;
+  graceDaysLeft?: number | null;
   appOrigin: string;
 }) {
   const billingUrl = `${params.appOrigin.replace(/\/+$/, "")}/settings?tab=billing`;
   const ctaUrl = params.invoiceUrl || billingUrl;
 
+  const graceNote =
+    typeof params.graceDaysLeft === "number"
+      ? params.graceDaysLeft === 0
+        ? "Today is the final day of your 7-day grace period before your workspace moves to read-only mode."
+        : `Your workspace remains active for ${params.graceDaysLeft} more ${params.graceDaysLeft === 1 ? "day" : "days"} during your 7-day grace period before moving to read-only mode.`
+      : "Your workspace has a 7-day grace period to update your payment method before moving to read-only mode.";
+
   const rows = [
     { label: "Household", value: params.householdName },
     ...(params.amountFormatted ? [{ label: "Amount due", value: params.amountFormatted }] : []),
+    ...(typeof params.graceDaysLeft === "number"
+      ? [{ label: "Grace period left", value: `${params.graceDaysLeft} day${params.graceDaysLeft === 1 ? "" : "s"}` }]
+      : []),
     { label: "Status", value: "Past Due" },
   ];
 
@@ -149,7 +160,7 @@ export async function sendPaymentFailedEmail(params: {
     eyebrow: "Payment Alert",
     heading: "We Couldn't Process Your Payment",
     bodyHtml: `<p style="margin:0 0 12px 0;font-size:15px;line-height:1.6;color:#4A4038;">
-      Your latest subscription payment for <strong>${escapeHtml(params.householdName)}</strong> failed. Please update your payment method or retry payment to avoid any interruption to your workspace.
+      Your latest subscription payment for <strong>${escapeHtml(params.householdName)}</strong> failed. ${escapeHtml(graceNote)}
     </p>${summaryRowsHtml(rows)}`,
     ctaLabel: params.invoiceUrl ? "Pay Invoice" : "Update Payment Method",
     ctaUrl,
@@ -161,6 +172,7 @@ export async function sendPaymentFailedEmail(params: {
     `Action Required: Payment failed for ${params.householdName} on Vellum`,
     ``,
     `Your latest subscription payment could not be processed.`,
+    graceNote,
     ...rows.map((r) => `${r.label}: ${r.value}`),
     ``,
     `Resolve payment here: ${ctaUrl}`,
@@ -170,6 +182,61 @@ export async function sendPaymentFailedEmail(params: {
   return sendResendEmail({
     from: getBillingFromEmail(),
     replyTo: getBillingReplyTo(),
+    to: params.to,
+    subject,
+    html,
+    text,
+  });
+}
+
+export async function sendFounderUpgradeAlertEmail(params: {
+  to: string;
+  householdName: string;
+  customerEmail: string;
+  planLabel: string;
+  billingInterval: string;
+  amountFormatted: string;
+  paymentMethodLabel: string;
+  referenceId: string;
+  notes?: string | null;
+  customSummary?: string;
+  appOrigin: string;
+}) {
+  const billingUrl = `${params.appOrigin.replace(/\/+$/, "")}/settings?tab=billing`;
+  const rows = [
+    { label: "Household", value: params.householdName },
+    { label: "Customer", value: params.customerEmail },
+    { label: "Plan", value: params.customSummary ? `${params.planLabel} (${params.customSummary})` : params.planLabel },
+    { label: "Cycle", value: params.billingInterval === "annual" ? "Annual" : "Monthly" },
+    { label: "Quoted amount", value: params.amountFormatted },
+    { label: "Method", value: params.paymentMethodLabel },
+    { label: "Reference", value: params.referenceId.slice(0, 8).toUpperCase() },
+    ...(params.notes ? [{ label: "Notes", value: params.notes }] : []),
+  ];
+
+  const subject = `New Upgrade Request: ${params.householdName} (${params.amountFormatted})`;
+  const html = renderVellumEmailShell({
+    eyebrow: "Founder Billing Alert",
+    heading: "Manual Upgrade Request Submitted",
+    bodyHtml: `<p style="margin:0 0 12px 0;font-size:15px;line-height:1.6;color:#4A4038;">
+      <strong>${escapeHtml(params.householdName)}</strong> submitted a ${escapeHtml(params.paymentMethodLabel)} upgrade request. Once payment is received, click <strong>Activate</strong> in Billing &amp; Plan to turn on their subscription and email their receipt.
+    </p>${summaryRowsHtml(rows)}`,
+    ctaLabel: "Review in Founder Queue",
+    ctaUrl: billingUrl,
+    footerNote: "Sent automatically by Vellum Billing Ops.",
+  });
+
+  const text = [
+    `New Upgrade Request: ${params.householdName}`,
+    ``,
+    ...rows.map((r) => `${r.label}: ${r.value}`),
+    ``,
+    `Review in Billing & Plan: ${billingUrl}`,
+  ].join("\n");
+
+  return sendResendEmail({
+    from: getBillingFromEmail(),
+    replyTo: params.customerEmail || getBillingReplyTo(),
     to: params.to,
     subject,
     html,

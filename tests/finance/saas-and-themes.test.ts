@@ -1271,4 +1271,133 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     );
     expect(listStranger.rows).toHaveLength(0);
   });
+
+  it("enforces 7-day failed-payment grace period and logs paid billing_invoices on activation with RLS", () => {
+    const now = Date.parse("2026-12-28T12:00:00Z");
+    const proPlan = DEFAULT_PLANS[1]!;
+
+    const inGrace = computeSubscriptionStatus(
+      {
+        id: "sg1",
+        household_id: hhA,
+        plan_code: "household",
+        status: "past_due",
+        billing_interval: "monthly",
+        billing_currency: "USD",
+        trial_starts_at: "2026-11-01T00:00:00Z",
+        trial_ends_at: "2026-11-15T00:00:00Z",
+        current_period_start: "2026-11-28T00:00:00Z",
+        current_period_end: "2026-12-28T00:00:00Z",
+        cancel_at_period_end: false,
+        provider: "stripe",
+        provider_customer_id: "cus_123",
+        provider_subscription_id: "sub_123",
+        payment_failed_at: "2026-12-26T12:00:00Z",
+        grace_period_ends_at: "2027-01-02T12:00:00Z",
+      },
+      proPlan,
+      now
+    );
+    expect(inGrace.effectiveStatus).toBe("past_due");
+    expect(inGrace.inGracePeriod).toBe(true);
+    expect(inGrace.graceDaysLeft).toBe(5);
+    expect(inGrace.isActiveAccess).toBe(true);
+    expect(inGrace.isReadOnly).toBe(false);
+
+    const graceExpired = computeSubscriptionStatus(
+      {
+        ...inGrace.raw!,
+        payment_failed_at: "2026-12-18T12:00:00Z",
+        grace_period_ends_at: "2026-12-25T12:00:00Z",
+      },
+      proPlan,
+      now
+    );
+    expect(graceExpired.effectiveStatus).toBe("expired");
+    expect(graceExpired.inGracePeriod).toBe(false);
+    expect(graceExpired.isReadOnly).toBe(true);
+  });
+
+  it("blocks expired grace period writes and inserts paid billing_invoices via founder activation", async () => {
+    const GRACE_USER = "10000000-0000-4000-8000-000000000091";
+    const FOUNDER_BILL = "10000000-0000-4000-8000-0000000000f1";
+    await db.seedUser(GRACE_USER, "Grace Owner", "grace@example.com");
+
+    const hhRes = await db.queryAsUser<{ id: string }>(
+      GRACE_USER,
+      `SELECT public.rpc_create_household('Grace Home', 'TZS', 1, 25) AS id`
+    );
+    const gHh = hhRes.rows[0]!.id;
+
+    // Inside 7-day grace window -> allowed
+    await db.pg.query(
+      `UPDATE public.household_subscriptions
+       SET status = 'past_due',
+           payment_failed_at = now() - interval '2 days',
+           grace_period_ends_at = now() + interval '5 days'
+       WHERE household_id = $1`,
+      [gHh]
+    );
+    await db.queryAsUser(
+      GRACE_USER,
+      `SELECT public.rpc_create_envelope($1, 'Grace Env', 'TZS', 'monthly', 'essential', 1000)`,
+      [gHh]
+    );
+
+    // Past 7-day grace window -> blocked by DB trigger
+    await db.pg.query(
+      `UPDATE public.household_subscriptions
+       SET grace_period_ends_at = now() - interval '1 hour'
+       WHERE household_id = $1`,
+      [gHh]
+    );
+    await expect(
+      db.queryAsUser(
+        GRACE_USER,
+        `SELECT public.rpc_create_envelope($1, 'Blocked Env', 'TZS', 'monthly', 'essential', 1000)`,
+        [gHh]
+      )
+    ).rejects.toThrow(/expired/i);
+
+    // Submit upgrade request and activate via Founder RPC -> creates paid billing_invoice
+    const reqRes = await db.queryAsUser<{ id: string }>(
+      GRACE_USER,
+      `INSERT INTO public.billing_upgrade_requests (
+         household_id, requested_by, plan_code, billing_interval, billing_currency,
+         payment_method_preference, contact_email, quoted_amount
+       ) VALUES ($1, $2, 'household', 'monthly', 'TZS', 'mobile_money', 'grace@example.com', 16000)
+       RETURNING id`,
+      [gHh, GRACE_USER]
+    );
+    await db.queryAsUser(
+      FOUNDER_BILL,
+      `SELECT public.rpc_founder_decide_upgrade_request($1, 'activate')`,
+      [reqRes.rows[0]!.id]
+    );
+
+    // Grace period cleared, invoice readable by household member via RLS
+    const invRows = await db.queryAsUser<{
+      status: string;
+      amount: string;
+      provider: string;
+      invoice_number: string;
+    }>(
+      GRACE_USER,
+      `SELECT status, amount, provider, invoice_number FROM public.billing_invoices WHERE household_id = $1`,
+      [gHh]
+    );
+    expect(invRows.rows).toHaveLength(1);
+    expect(invRows.rows[0]?.status).toBe("paid");
+    expect(Number(invRows.rows[0]?.amount)).toBe(16000);
+    expect(invRows.rows[0]?.provider).toBe("mobile_money");
+    expect(invRows.rows[0]?.invoice_number).toMatch(/^VEL-/);
+
+    // Cross-household user cannot see GRACE_USER's invoice
+    const otherRows = await db.queryAsUser(
+      OWNER_A,
+      `SELECT id FROM public.billing_invoices WHERE household_id = $1`,
+      [gHh]
+    );
+    expect(otherRows.rows).toHaveLength(0);
+  });
 });

@@ -37,6 +37,8 @@ export interface HouseholdSubscription {
   provider: string | null;
   provider_customer_id: string | null;
   provider_subscription_id: string | null;
+  payment_failed_at?: string | null;
+  grace_period_ends_at?: string | null;
   custom_max_members?: number | null;
   custom_max_accounts?: number | null;
   custom_max_envelopes?: number | null;
@@ -54,6 +56,8 @@ export interface ComputedSubscription {
   isTrialExpired: boolean;
   isActiveAccess: boolean;
   isReadOnly: boolean;
+  inGracePeriod: boolean;
+  graceDaysLeft: number;
 }
 
 export interface CustomPlanSelection {
@@ -401,6 +405,8 @@ export function computeSubscriptionStatus(
       isTrialExpired: false,
       isActiveAccess: true,
       isReadOnly: false,
+      inGracePeriod: false,
+      graceDaysLeft: 0,
     };
   }
 
@@ -415,12 +421,15 @@ export function computeSubscriptionStatus(
       isTrialExpired: false,
       isActiveAccess: true,
       isReadOnly: false,
+      inGracePeriod: false,
+      graceDaysLeft: 0,
     };
   }
 
   const trialStartMs = new Date(sub.trial_starts_at).getTime();
   const trialEndMs = new Date(sub.trial_ends_at).getTime();
   const periodEndMs = sub.current_period_end ? new Date(sub.current_period_end).getTime() : null;
+  const graceEndMs = sub.grace_period_ends_at ? new Date(sub.grace_period_ends_at).getTime() : null;
 
   const totalTrialMs = Math.max(trialEndMs - trialStartMs, 1000 * 60 * 60 * 24);
   const elapsedMs = Math.max(0, Math.min(totalTrialMs, nowMs - trialStartMs));
@@ -430,12 +439,24 @@ export function computeSubscriptionStatus(
 
   let effectiveStatus: SubscriptionStatus = sub.status;
   let isTrialExpired = false;
+  let inGracePeriod = false;
+  let graceDaysLeft = 0;
 
   if (sub.status === "trialing" && trialEndMs < nowMs) {
     effectiveStatus = "expired";
     isTrialExpired = true;
   } else if (sub.status === "canceled" && (periodEndMs ?? trialEndMs) < nowMs) {
     effectiveStatus = "expired";
+  } else if (sub.status === "past_due") {
+    if (graceEndMs != null && graceEndMs < nowMs) {
+      effectiveStatus = "expired";
+    } else {
+      inGracePeriod = true;
+      graceDaysLeft =
+        graceEndMs != null
+          ? Math.max(0, Math.ceil((graceEndMs - nowMs) / (1000 * 60 * 60 * 24)))
+          : 7;
+    }
   }
 
   const isActiveAccess =
@@ -448,6 +469,8 @@ export function computeSubscriptionStatus(
   let daysLeft: number | null = null;
   if (effectiveStatus === "trialing") {
     daysLeft = trialDaysLeft;
+  } else if (inGracePeriod) {
+    daysLeft = graceDaysLeft;
   } else if (effectiveStatus === "expired") {
     daysLeft = 0;
   } else if (periodEndMs != null) {
@@ -464,5 +487,7 @@ export function computeSubscriptionStatus(
     isTrialExpired,
     isActiveAccess,
     isReadOnly,
+    inGracePeriod,
+    graceDaysLeft,
   };
 }

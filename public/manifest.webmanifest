@@ -4,7 +4,7 @@
   "description": "The private ledger for your home. Discreet, composed, and quietly assured.",
   "start_url": "/dashboard",
   "display": "standalone",
-  "background_color": "#141517",
+  "background_color": "#FCFAF6",
   "theme_color": "#2B211A",
   "orientation": "portrait-primary",
   "icons": [

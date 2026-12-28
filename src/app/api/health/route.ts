@@ -7,7 +7,7 @@ export async function GET() {
 
   return NextResponse.json({
     status: "ok",
-    service: "hearth-ledger",
+    service: "vellum",
     timestamp: new Date().toISOString(),
     supabaseConfigured: configured,
   });

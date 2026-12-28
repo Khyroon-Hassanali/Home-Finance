@@ -5,6 +5,7 @@ import { canPerform, type HouseholdRole } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { DEFAULT_PLANS, normalizePlanRow, type SubscriptionPlan } from "@/lib/saas/plans";
+import { isPesapalConfigured } from "@/lib/billing/pesapal";
 import { isInviteEmailConfigured } from "@/lib/email/invitations";
 import { SettingsClient } from "@/components/settings/settings-client";
 
@@ -26,6 +27,7 @@ export default async function SettingsPage() {
     accountsCountRes,
     envelopesCountRes,
     requestsRes,
+    invoicesRes,
     vipRes,
     founderRequestsRes,
     allAccountsRes,
@@ -86,6 +88,14 @@ export default async function SettingsPage() {
       .eq("household_id", hid)
       .order("created_at", { ascending: false })
       .limit(10),
+    supabase
+      .from("billing_invoices")
+      .select(
+        "id, invoice_number, plan_code, billing_interval, currency, amount, provider, hosted_invoice_url, status, paid_at, created_at"
+      )
+      .eq("household_id", hid)
+      .order("created_at", { ascending: false })
+      .limit(20),
     ctx.isFounder
       ? supabase
           .from("unlimited_accounts")
@@ -201,6 +211,20 @@ export default async function SettingsPage() {
             envelopes: envelopesCountRes.count ?? 0,
           },
           stripeConfigured: Boolean(process.env.STRIPE_SECRET_KEY),
+          pesapalConfigured: isPesapalConfigured(),
+          invoices: (invoicesRes.data ?? []).map((inv) => ({
+            id: String(inv.id),
+            invoice_number: String(inv.invoice_number),
+            plan_code: String(inv.plan_code),
+            billing_interval: String(inv.billing_interval),
+            currency: String(inv.currency),
+            amount: Number(inv.amount ?? 0),
+            provider: String(inv.provider),
+            hosted_invoice_url: (inv.hosted_invoice_url as string | null) ?? null,
+            status: String(inv.status),
+            paid_at: (inv.paid_at as string | null) ?? null,
+            created_at: String(inv.created_at),
+          })),
           upgradeRequests: (requestsRes.data ?? []).map((r) => ({
             id: r.id as string,
             plan_code: r.plan_code as string,

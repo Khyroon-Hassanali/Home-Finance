@@ -153,6 +153,8 @@ export async function POST(request: Request) {
               provider_subscription_id: (obj.subscription as string | null) ?? null,
               current_period_start: new Date().toISOString(),
               cancel_at_period_end: false,
+              payment_failed_at: null,
+              grace_period_ends_at: null,
               custom_max_members: customQuote?.members ?? null,
               custom_max_accounts: customQuote?.accounts ?? null,
               custom_max_envelopes: customQuote?.envelopes ?? null,
@@ -162,6 +164,30 @@ export async function POST(request: Request) {
             },
             { onConflict: "household_id" }
           );
+
+        try {
+          await supabase.from("billing_invoices").insert({
+            household_id: householdId,
+            plan_code: planCode,
+            billing_interval: billingInterval,
+            currency:
+              typeof obj.currency === "string" ? obj.currency.toUpperCase() : "USD",
+            amount:
+              typeof obj.amount_total === "number" ? obj.amount_total / 100 : 0,
+            provider: "stripe",
+            provider_reference: String(obj.invoice || obj.id || ""),
+            status: "paid",
+            paid_at: new Date().toISOString(),
+            metadata: {
+              checkout_session_id: obj.id ?? null,
+              custom_members: customQuote?.members ?? null,
+              custom_accounts: customQuote?.accounts ?? null,
+              custom_envelopes: customQuote?.envelopes ?? null,
+            },
+          });
+        } catch {
+          // Non-blocking invoice log
+        }
 
         try {
           const appOrigin = (
@@ -239,10 +265,33 @@ export async function POST(request: Request) {
         try {
           const { data: subRow } = await supabase
             .from("household_subscriptions")
-            .select("household_id, plan_code, billing_interval")
+            .update({
+              status: "active",
+              payment_failed_at: null,
+              grace_period_ends_at: null,
+              updated_at: new Date().toISOString(),
+            })
             .eq("provider_subscription_id", subId)
+            .select("household_id, plan_code, billing_interval")
             .maybeSingle();
           if (subRow?.household_id) {
+            await supabase.from("billing_invoices").insert({
+              household_id: subRow.household_id,
+              plan_code: subRow.plan_code,
+              billing_interval: subRow.billing_interval,
+              currency:
+                typeof obj.currency === "string" ? obj.currency.toUpperCase() : "USD",
+              amount:
+                typeof obj.amount_paid === "number" ? obj.amount_paid / 100 : 0,
+              provider: "stripe",
+              provider_reference: String(obj.id || ""),
+              hosted_invoice_url:
+                typeof obj.hosted_invoice_url === "string" ? obj.hosted_invoice_url : null,
+              status: "paid",
+              paid_at: new Date().toISOString(),
+              metadata: { billing_reason: obj.billing_reason },
+            });
+
             const appOrigin = (
               process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
             ).replace(/\/+$/, "");
@@ -274,17 +323,52 @@ export async function POST(request: Request) {
     } else if (event.type === "invoice.payment_failed") {
       const subId = obj.subscription as string | undefined;
       if (subId) {
-        const { data: updatedSub } = await supabase
+        const { data: existingSub } = await supabase
+          .from("household_subscriptions")
+          .select("household_id, plan_code, billing_interval, payment_failed_at, grace_period_ends_at")
+          .eq("provider_subscription_id", subId)
+          .maybeSingle();
+
+        const now = new Date();
+        const failedAtIso =
+          (existingSub?.payment_failed_at as string | null | undefined) ?? now.toISOString();
+        const graceEndIso =
+          (existingSub?.grace_period_ends_at as string | null | undefined) ??
+          new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000).toISOString();
+        const graceDaysLeft = Math.max(
+          0,
+          Math.ceil((new Date(graceEndIso).getTime() - now.getTime()) / (1000 * 60 * 60 * 24))
+        );
+
+        await supabase
           .from("household_subscriptions")
           .update({
             status: "past_due",
-            updated_at: new Date().toISOString(),
+            payment_failed_at: failedAtIso,
+            grace_period_ends_at: graceEndIso,
+            updated_at: now.toISOString(),
           })
-          .eq("provider_subscription_id", subId)
-          .select("household_id")
-          .maybeSingle();
+          .eq("provider_subscription_id", subId);
 
         try {
+          if (existingSub?.household_id) {
+            await supabase.from("billing_invoices").insert({
+              household_id: existingSub.household_id,
+              plan_code: existingSub.plan_code,
+              billing_interval: existingSub.billing_interval,
+              currency:
+                typeof obj.currency === "string" ? obj.currency.toUpperCase() : "USD",
+              amount:
+                typeof obj.amount_due === "number" ? obj.amount_due / 100 : 0,
+              provider: "stripe",
+              provider_reference: String(obj.id || ""),
+              hosted_invoice_url:
+                typeof obj.hosted_invoice_url === "string" ? obj.hosted_invoice_url : null,
+              status: "failed",
+              metadata: { grace_period_ends_at: graceEndIso },
+            });
+          }
+
           const appOrigin = (
             process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
           ).replace(/\/+$/, "");
@@ -292,10 +376,10 @@ export async function POST(request: Request) {
             typeof obj.customer_email === "string" ? obj.customer_email.trim() : "";
           let householdName = "Your Household";
           let ownerEmails: string[] = [];
-          if (updatedSub?.household_id) {
+          if (existingSub?.household_id) {
             const target = await resolveHouseholdBillingTarget(
               supabase,
-              String(updatedSub.household_id)
+              String(existingSub.household_id)
             );
             householdName = target.householdName;
             ownerEmails = target.emails;
@@ -311,6 +395,7 @@ export async function POST(request: Request) {
                   : null,
               invoiceUrl:
                 typeof obj.hosted_invoice_url === "string" ? obj.hosted_invoice_url : null,
+              graceDaysLeft,
               appOrigin,
             });
           }

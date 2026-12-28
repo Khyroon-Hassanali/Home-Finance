@@ -1,5 +1,5 @@
-const CACHE_NAME = "hearthledger-shell-v1";
-const STATIC_ASSETS = ["/manifest.webmanifest", "/icons/icon-192.svg", "/icons/icon-512.svg"];
+const CACHE_NAME = "vellum-shell-v2";
+const STATIC_ASSETS = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -34,7 +34,7 @@ self.addEventListener("fetch", (event) => {
     event.respondWith(
       fetch(request).catch(() =>
         new Response(
-          "<!doctype html><html><body style='font-family:system-ui;padding:2rem;text-align:center'><h1>HearthLedger is offline</h1><p>Reconnect to the internet to synchronize and confirm financial transactions.</p></body></html>",
+          "<!doctype html><html><body style='font-family:system-ui;padding:2rem;text-align:center;background:#FCFAF6;color:#1E1713'><h1>Vellum is offline</h1><p>Reconnect to the internet to synchronize and confirm financial transactions.</p></body></html>",
           { headers: { "Content-Type": "text/html" } }
         )
       )
@@ -43,12 +43,12 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  const data = event.data ? event.data.json() : { title: "HearthLedger", body: "New household financial alert", url: "/notifications" };
+  const data = event.data ? event.data.json() : { title: "Vellum", body: "New household financial alert", url: "/notifications" };
   event.waitUntil(
-    self.registration.showNotification(data.title || "HearthLedger", {
+    self.registration.showNotification(data.title || "Vellum", {
       body: data.body || "",
-      icon: "/icons/icon-192.svg",
-      badge: "/icons/icon-192.svg",
+      icon: "/icons/icon-192.png",
+      badge: "/icons/icon-192.png",
       data: { url: data.url || "/notifications" },
     })
   );

@@ -56,7 +56,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { CurrencyMultiSelect } from "@/components/settings/currency-multi-select";
 import { MfaTotpCard } from "@/components/settings/mfa-totp-card";
-import { BillingClient } from "@/components/billing/billing-client";
+import { BillingClient, type BillingInvoiceItem } from "@/components/billing/billing-client";
 import { createClient } from "@/lib/supabase/client";
 import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
 import { COUNTRIES, getCountryConfig } from "@/lib/finance/countries";
@@ -101,6 +101,8 @@ export interface EmbeddedBillingProps {
     envelopes: number;
   };
   stripeConfigured: boolean;
+  pesapalConfigured?: boolean;
+  invoices?: BillingInvoiceItem[];
   upgradeRequests: Array<{
     id: string;
     plan_code: string;

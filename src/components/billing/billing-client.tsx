@@ -8,6 +8,8 @@ import {
   Clock,
   CreditCard,
   Crown,
+  ExternalLink,
+  FileText,
   Infinity as InfinityIcon,
   Landmark,
   Loader2,
@@ -77,6 +79,20 @@ interface FounderUpgradeRequestItem {
   quoted_amount?: number | null;
 }
 
+export interface BillingInvoiceItem {
+  id: string;
+  invoice_number: string;
+  plan_code: string;
+  billing_interval: string;
+  currency: string;
+  amount: number;
+  provider: string;
+  hosted_invoice_url: string | null;
+  status: string;
+  paid_at: string | null;
+  created_at: string;
+}
+
 interface BillingClientProps {
   householdId: string;
   householdName: string;
@@ -91,6 +107,8 @@ interface BillingClientProps {
     envelopes: number;
   };
   stripeConfigured: boolean;
+  pesapalConfigured?: boolean;
+  invoices?: BillingInvoiceItem[];
   upgradeRequests: UpgradeRequestItem[];
   unlimitedAccounts?: UnlimitedAccountItem[];
   founderUpgradeRequests?: FounderUpgradeRequestItem[];
@@ -107,6 +125,8 @@ export function BillingClient({
   plans,
   usage,
   stripeConfigured,
+  pesapalConfigured = false,
+  invoices = [],
   upgradeRequests,
   unlimitedAccounts = [],
   founderUpgradeRequests = [],
@@ -118,6 +138,7 @@ export function BillingClient({
   const [vipNote, setVipNote] = useState("");
   const [vipBusy, setVipBusy] = useState(false);
   const [reqBusyId, setReqBusyId] = useState<string | null>(null);
+  const [portalBusy, setPortalBusy] = useState(false);
   const [paymentPreference, setPaymentPreference] = useState<"card" | "mobile_money" | "bank_transfer">(
     baseCurrency === "TZS" ? "mobile_money" : "card"
   );
@@ -168,7 +189,7 @@ export function BillingClient({
         return;
       }
 
-      if (data.mode === "stripe" && data.url) {
+      if ((data.mode === "stripe" || data.mode === "pesapal") && data.url) {
         window.location.href = data.url;
         return;
       }
@@ -232,20 +253,48 @@ export function BillingClient({
     }
   }
 
+  async function handleOpenPortal() {
+    setPortalBusy(true);
+    try {
+      const res = await fetch("/api/billing/portal", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ householdId }),
+      });
+      const data = (await res.json()) as { url?: string; error?: string };
+      if (!res.ok || !data.url) {
+        toast.error(data.error ?? "Unable to open billing portal.");
+        return;
+      }
+      window.location.href = data.url;
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Network error");
+    } finally {
+      setPortalBusy(false);
+    }
+  }
+
   async function handleDecideUpgradeRequest(requestId: string, action: "activate" | "cancel") {
     setReqBusyId(requestId);
     try {
-      const supabase = createClient();
-      const { error } = await supabase.rpc("rpc_founder_decide_upgrade_request", {
-        p_request_id: requestId,
-        p_action: action,
+      const res = await fetch("/api/billing/founder/decide", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ requestId, action }),
       });
-      if (error) throw new Error(error.message);
-      toast.success(
-        action === "activate"
-          ? "Customer subscription activated!"
-          : "Upgrade request declined."
-      );
+      const data = (await res.json()) as { ok?: boolean; emailSent?: boolean; error?: string };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "Action failed");
+      }
+      if (action === "activate") {
+        toast.success(
+          data.emailSent
+            ? "Subscription activated and receipt emailed to customer!"
+            : "Customer subscription activated!"
+        );
+      } else {
+        toast.success("Upgrade request declined.");
+      }
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Action failed");
@@ -349,6 +398,18 @@ export function BillingClient({
                 </div>
                 <Progress value={subscription.trialProgressPct} />
               </div>
+            ) : subscription.inGracePeriod ? (
+              <Alert variant="warning">
+                <AlertTitle>Payment past due — 7-day grace period</AlertTitle>
+                <AlertDescription className="text-xs">
+                  Your workspace remains active for{" "}
+                  <strong>
+                    {subscription.graceDaysLeft} {subscription.graceDaysLeft === 1 ? "day" : "days"}
+                  </strong>{" "}
+                  while you resolve payment. Update your card or complete a renewal below to avoid
+                  read-only mode.
+                </AlertDescription>
+              </Alert>
             ) : subscription.isReadOnly ? (
               <Alert variant="warning">
                 <AlertTitle>Trial or subscription expired</AlertTitle>
@@ -358,9 +419,27 @@ export function BillingClient({
                 </AlertDescription>
               </Alert>
             ) : (
-              <div className="flex items-center gap-2 text-sm text-success">
-                <CheckCircle2 className="h-4 w-4" />
-                <span>Your household workspace is active and in good standing.</span>
+              <div className="flex flex-wrap items-center justify-between gap-2 text-sm text-success">
+                <span className="flex items-center gap-2">
+                  <CheckCircle2 className="h-4 w-4" />
+                  Your household workspace is active and in good standing.
+                </span>
+                {canManageHousehold && stripeConfigured && subscription.raw?.provider_customer_id ? (
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    disabled={portalBusy}
+                    onClick={() => void handleOpenPortal()}
+                  >
+                    {portalBusy ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="h-3.5 w-3.5" />
+                    )}
+                    Manage Card &amp; Invoices
+                  </Button>
+                ) : null}
               </div>
             )}
 
@@ -406,17 +485,35 @@ export function BillingClient({
               Payment Preference
             </CardTitle>
             <CardDescription className="text-xs">
-              {stripeConfigured
-                ? "Instant card checkout enabled via Stripe, plus local Mobile Money requests."
-                : "Choose your preferred payment method to request plan activation."}
+              {stripeConfigured && pesapalConfigured
+                ? "Instant card checkout (Stripe) and automated Mobile Money (Pesapal) are live."
+                : pesapalConfigured
+                  ? "Automated Mobile Money & local card checkout enabled via Pesapal."
+                  : stripeConfigured
+                    ? "Instant card checkout enabled via Stripe, plus local Mobile Money requests."
+                    : "Choose your preferred payment method to request plan activation."}
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-3">
             <div className="grid grid-cols-1 gap-2">
               {(
                 [
-                  { id: "card", label: "Debit / Credit Card (Stripe)", icon: CreditCard },
-                  { id: "mobile_money", label: "Mobile Money (M-Pesa / Tigo / Airtel)", icon: Smartphone },
+                  {
+                    id: "card",
+                    label: stripeConfigured
+                      ? "Debit / Credit Card (Stripe)"
+                      : pesapalConfigured
+                        ? "Debit / Credit Card (Pesapal)"
+                        : "Debit / Credit Card",
+                    icon: CreditCard,
+                  },
+                  {
+                    id: "mobile_money",
+                    label: pesapalConfigured
+                      ? "Mobile Money — Instant (Pesapal)"
+                      : "Mobile Money (M-Pesa / Tigo / Airtel)",
+                    icon: Smartphone,
+                  },
                   { id: "bank_transfer", label: "Bank Transfer (TZS / USD)", icon: Landmark },
                 ] as const
               ).map(({ id, label, icon: Icon }) => {
@@ -683,6 +780,82 @@ export function BillingClient({
           </p>
         ) : null}
       </div>
+
+      {/* Invoices & Payment Receipts History */}
+      {invoices.length > 0 ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base flex items-center gap-2">
+              <FileText className="h-4 w-4 text-primary" />
+              Invoices &amp; Payment Receipts
+            </CardTitle>
+            <CardDescription className="text-xs">
+              Complete billing record for {householdName}.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="overflow-x-auto">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Invoice #</TableHead>
+                  <TableHead>Plan</TableHead>
+                  <TableHead>Amount</TableHead>
+                  <TableHead>Method</TableHead>
+                  <TableHead>Status</TableHead>
+                  <TableHead className="text-right">Date / Link</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {invoices.map((inv) => (
+                  <TableRow key={inv.id}>
+                    <TableCell className="font-mono text-xs">{inv.invoice_number}</TableCell>
+                    <TableCell className="capitalize">
+                      {inv.plan_code.replace("_", " ")} ({inv.billing_interval})
+                    </TableCell>
+                    <TableCell className="tabular-nums font-medium">
+                      {inv.currency === "USD" || inv.currency === "TZS"
+                        ? formatMoneyAmount(inv.amount, inv.currency)
+                        : `${inv.currency} ${inv.amount.toFixed(2)}`}
+                    </TableCell>
+                    <TableCell className="capitalize text-xs text-muted-foreground">
+                      {inv.provider.replace("_", " ")}
+                    </TableCell>
+                    <TableCell>
+                      <Badge
+                        variant={
+                          inv.status === "paid"
+                            ? "success"
+                            : inv.status === "failed"
+                              ? "destructive"
+                              : "secondary"
+                        }
+                        className="capitalize"
+                      >
+                        {inv.status}
+                      </Badge>
+                    </TableCell>
+                    <TableCell className="text-right text-xs text-muted-foreground">
+                      <div className="inline-flex items-center gap-2">
+                        <span>{formatShortDate(inv.paid_at ?? inv.created_at)}</span>
+                        {inv.hosted_invoice_url ? (
+                          <a
+                            href={inv.hosted_invoice_url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 text-primary hover:underline"
+                          >
+                            View <ExternalLink className="h-3 w-3" />
+                          </a>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Upgrade Requests History */}
       {upgradeRequests.length > 0 ? (
