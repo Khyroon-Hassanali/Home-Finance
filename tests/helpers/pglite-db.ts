@@ -7,6 +7,7 @@ const MIGRATION_FILES = [
   "0002_core_schema.sql",
   "0003_rls_and_immutability.sql",
   "0004_ledger_rpc_functions.sql",
+  "0005_rpc_enhancements.sql",
 ];
 
 export interface TestDb {

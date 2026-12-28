@@ -36,29 +36,30 @@ Status legend: `[x]` completed & verified, `[/]` in progress, `[ ]` pending, `[!
 - [x] Verify `vitest run` (13/13), `tsc --noEmit` (0 errors), `npm run build` (exit 0)
 
 ## Phase 5 — Envelope Budgeting (Checkpoint 2)
-- [ ] Envelope CRUD (Monthly, Accumulation, Flexible)
-- [ ] Scheduled Funding toggle, interval rules, expected balance & shortfall warnings
-- [ ] Monthly Cash Pool allocation workflow & early allocation confirmation
-- [ ] Period close & rollover automation
+- [x] Envelope CRUD (Monthly, Accumulation, Flexible) with custom icons, colors, and priorities
+- [x] Scheduled Funding toggle, interval rules, expected balance & shortfall warnings, auto-next payment cycle (`0005_rpc_enhancements.sql`)
+- [x] Monthly Cash Pool allocation workflow & early allocation confirmation
+- [x] Period close & rollover automation with preview (`/envelopes`, `/envelopes/[id]`)
 
 ## Phase 6 — Cash Custody & Reconciliation (Checkpoint 2)
-- [ ] Spending Missions (cash advances from envelopes)
-- [ ] Cash returns to envelope or Monthly Cash Pool
-- [ ] Cash transfers between household members with receipt confirmation
-- [ ] Wrong-envelope spending & reimbursement lifecycle
-- [ ] Daily cash reconciliation & discrepancy tracking
+- [x] Spending Missions (cash advances from envelopes, NOT expenses)
+- [x] Cash returns to envelope or Monthly Cash Pool
+- [x] Cash transfers between household members with receipt confirmation
+- [x] Wrong-envelope spending & reimbursement lifecycle (`settle` & `cancel`)
+- [x] Daily cash reconciliation & discrepancy tracking with formal ledger adjustments (`/custody`)
 
 ## Phase 7 — Savings & Approvals (Checkpoint 2)
-- [ ] Savings accounts & goals (local, FX, physical cash)
-- [ ] Contributions (manual & pool/bank)
-- [ ] Dual approval withdrawal requests (zero admin bypass)
-- [ ] Separate approval vs execution workflow
+- [x] Savings accounts & goals (local, FX, physical cash)
+- [x] Contributions (manual & pool/bank)
+- [x] Dual approval withdrawal requests (zero admin bypass, configurable quorum in `0005`)
+- [x] Separate approval vs execution workflow with audit trail (`/savings`)
 
 ## Phase 8 — Expenses & Money Requests (Checkpoint 2)
-- [ ] Fast mobile expense entry form & merchant tracking
-- [ ] Receipt upload to Supabase Storage (OCR-ready metadata)
-- [ ] Money requests between household members with confirmation flow
-- [ ] Full 10-scenario automated financial test suite
+- [x] Fast mobile expense entry form & merchant tracking (`/expenses`)
+- [x] Receipt upload to Supabase Storage (OCR-ready metadata)
+- [x] Money requests between household members with confirmation flow (`/requests`)
+- [x] Full 10-scenario automated financial test suite (`tests/finance/scenarios-full.test.ts`, 19/19 passed)
+- [x] Tokenized household invitation acceptance (`/onboarding` invite tab + `rpc_accept_invitation`)
 
 ## Phase 9 — Dashboard & Reports (Checkpoint 3)
 - [ ] Full dashboard overview with Recharts analytics

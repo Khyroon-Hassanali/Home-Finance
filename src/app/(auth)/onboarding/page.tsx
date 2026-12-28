@@ -5,12 +5,13 @@ import { useRouter } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { AlertCircle, Home, Loader2 } from "lucide-react";
+import { AlertCircle, Home, Loader2, TicketCheck } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
@@ -28,6 +29,8 @@ type Values = z.infer<typeof schema>;
 export default function OnboardingPage() {
   const router = useRouter();
   const [error, setError] = useState<string | null>(null);
+  const [inviteToken, setInviteToken] = useState("");
+  const [inviteBusy, setInviteBusy] = useState(false);
 
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -57,6 +60,23 @@ export default function OnboardingPage() {
     }
   }
 
+  async function handleAcceptInvite(e: React.FormEvent) {
+    e.preventDefault();
+    setError(null);
+    setInviteBusy(true);
+    try {
+      const supabase = createClient();
+      const engine = new FinancialEngine(supabase);
+      await engine.acceptInvitation(inviteToken);
+      router.push("/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to accept invitation.");
+    } finally {
+      setInviteBusy(false);
+    }
+  }
+
   return (
     <Card className="shadow-md">
       <CardHeader className="space-y-2">
@@ -65,8 +85,7 @@ export default function OnboardingPage() {
         </div>
         <CardTitle className="text-xl">Set up your household</CardTitle>
         <CardDescription>
-          Creates your isolated household workspace, Monthly Cash Pool, and first active budget
-          period.
+          Create a new isolated household workspace or join an existing household using an invite code.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -77,62 +96,90 @@ export default function OnboardingPage() {
           </Alert>
         ) : null}
 
-        <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-          <div className="space-y-1.5">
-            <Label htmlFor="name">Household name</Label>
-            <Input id="name" placeholder="The Juma Household" {...form.register("name")} />
-            {form.formState.errors.name ? (
-              <p className="text-xs text-destructive">{form.formState.errors.name.message}</p>
-            ) : null}
-          </div>
+        <Tabs defaultValue="create">
+          <TabsList className="grid w-full grid-cols-2">
+            <TabsTrigger value="create">Create Household</TabsTrigger>
+            <TabsTrigger value="join">Join with Invite Code</TabsTrigger>
+          </TabsList>
 
-          <div className="space-y-1.5">
-            <Label>Base currency</Label>
-            <Select
-              value={form.watch("baseCurrency")}
-              onValueChange={(val) => form.setValue("baseCurrency", val)}
-            >
-              <SelectTrigger>
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {FIAT_CURRENCY_CODES.map((code) => (
-                  <SelectItem key={code} value={code}>
-                    {code} — {CURRENCIES[code]?.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
+          <TabsContent value="create">
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="name">Household name</Label>
+                <Input id="name" placeholder="The Juma Household" {...form.register("name")} />
+                {form.formState.errors.name ? (
+                  <p className="text-xs text-destructive">{form.formState.errors.name.message}</p>
+                ) : null}
+              </div>
 
-          <div className="grid grid-cols-2 gap-3">
-            <div className="space-y-1.5">
-              <Label htmlFor="budgetStartDay">Budget start day</Label>
-              <Input
-                id="budgetStartDay"
-                type="number"
-                min={1}
-                max={28}
-                {...form.register("budgetStartDay")}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <Label htmlFor="expectedSalaryDay">Expected salary day</Label>
-              <Input
-                id="expectedSalaryDay"
-                type="number"
-                min={1}
-                max={31}
-                {...form.register("expectedSalaryDay")}
-              />
-            </div>
-          </div>
+              <div className="space-y-1.5">
+                <Label>Base currency</Label>
+                <Select
+                  value={form.watch("baseCurrency")}
+                  onValueChange={(val) => form.setValue("baseCurrency", val)}
+                >
+                  <SelectTrigger>
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {FIAT_CURRENCY_CODES.map((code) => (
+                      <SelectItem key={code} value={code}>
+                        {code} — {CURRENCIES[code]?.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
 
-          <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
-            {form.formState.isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Create household
-          </Button>
-        </form>
+              <div className="grid grid-cols-2 gap-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="budgetStartDay">Budget start day</Label>
+                  <Input
+                    id="budgetStartDay"
+                    type="number"
+                    min={1}
+                    max={28}
+                    {...form.register("budgetStartDay")}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="expectedSalaryDay">Expected salary day</Label>
+                  <Input
+                    id="expectedSalaryDay"
+                    type="number"
+                    min={1}
+                    max={31}
+                    {...form.register("expectedSalaryDay")}
+                  />
+                </div>
+              </div>
+
+              <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
+                {form.formState.isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Create household
+              </Button>
+            </form>
+          </TabsContent>
+
+          <TabsContent value="join">
+            <form onSubmit={handleAcceptInvite} className="space-y-4">
+              <div className="space-y-1.5">
+                <Label htmlFor="inviteToken">Invitation token</Label>
+                <Input
+                  id="inviteToken"
+                  required
+                  placeholder="Paste the invite code shared by your household owner"
+                  value={inviteToken}
+                  onChange={(e) => setInviteToken(e.target.value)}
+                />
+              </div>
+              <Button type="submit" className="w-full" disabled={inviteBusy}>
+                {inviteBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : <TicketCheck className="h-4 w-4" />}
+                Accept Invitation &amp; Join
+              </Button>
+            </form>
+          </TabsContent>
+        </Tabs>
       </CardContent>
     </Card>
   );

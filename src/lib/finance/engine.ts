@@ -225,4 +225,452 @@ export class FinancialEngine {
     if (error) throw new Error(error.message);
     return id as string;
   }
+
+  async acceptInvitation(token: string): Promise<string> {
+    const cleaned = z.string().trim().min(6, "Enter a valid invite code").parse(token);
+    const { data: householdId, error } = await this.client.rpc("rpc_accept_invitation", {
+      p_token: cleaned,
+    });
+    if (error) throw new Error(error.message);
+    return householdId as string;
+  }
+
+  async allocateEnvelopes(input: {
+    householdId: string;
+    budgetPeriodId: string;
+    allocations: Array<{ envelope_id: string; amount: number }>;
+    currency: string;
+    isEarly?: boolean;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      budgetPeriodId: z.string().uuid(),
+      allocations: z
+        .array(z.object({ envelope_id: z.string().uuid(), amount: nonNegativeAmountSchema }))
+        .min(1),
+      currency: currencySchema,
+      isEarly: z.boolean().default(false),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const filtered = data.allocations.filter((a) => a.amount > 0);
+    if (filtered.length === 0) throw new Error("Enter at least one positive allocation amount.");
+    const { data: txId, error } = await this.client.rpc("rpc_allocate_envelopes", {
+      p_household_id: data.householdId,
+      p_budget_period_id: data.budgetPeriodId,
+      p_allocations: filtered,
+      p_currency: data.currency,
+      p_is_early: data.isEarly,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("alloc"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async closeBudgetPeriod(input: {
+    householdId: string;
+    budgetPeriodId: string;
+    nextName: string;
+    nextStartDate: string;
+    nextEndDate: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      budgetPeriodId: z.string().uuid(),
+      nextName: z.string().trim().min(2).max(80),
+      nextStartDate: z.string().min(8),
+      nextEndDate: z.string().min(8),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: nextId, error } = await this.client.rpc("rpc_close_budget_period", {
+      p_household_id: data.householdId,
+      p_budget_period_id: data.budgetPeriodId,
+      p_next_name: data.nextName,
+      p_next_start_date: data.nextStartDate,
+      p_next_end_date: data.nextEndDate,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("close"),
+    });
+    if (error) throw new Error(error.message);
+    return nextId as string;
+  }
+
+  async startSpendingMission(input: {
+    householdId: string;
+    sourceEnvelopeId: string;
+    custodianUserId: string;
+    amount: number;
+    purpose: string;
+    expectedCompletionDate?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      sourceEnvelopeId: z.string().uuid(),
+      custodianUserId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      purpose: z.string().trim().min(2).max(240),
+      expectedCompletionDate: z.string().nullable().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: id, error } = await this.client.rpc("rpc_start_spending_mission", {
+      p_household_id: data.householdId,
+      p_source_envelope_id: data.sourceEnvelopeId,
+      p_custodian_user_id: data.custodianUserId,
+      p_amount: data.amount,
+      p_purpose: data.purpose,
+      p_expected_completion_date: data.expectedCompletionDate || null,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("mis"),
+    });
+    if (error) throw new Error(error.message);
+    return id as string;
+  }
+
+  async recordExpense(input: {
+    householdId: string;
+    envelopeId: string | null;
+    amount: number;
+    currency: string;
+    description: string;
+    missionId?: string | null;
+    sourceLedgerAccountId?: string | null;
+    merchantName?: string | null;
+    category?: string | null;
+    paymentMethod?: string;
+    occurredAt?: string;
+    receiptPath?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      envelopeId: z.string().uuid().nullable(),
+      amount: positiveAmountSchema,
+      currency: currencySchema,
+      description: z.string().trim().min(2).max(240),
+      missionId: z.string().uuid().nullable().optional(),
+      sourceLedgerAccountId: z.string().uuid().nullable().optional(),
+      merchantName: z.string().max(120).nullable().optional(),
+      category: z.string().max(80).nullable().optional(),
+      paymentMethod: z.string().max(40).default("cash"),
+      occurredAt: z.string().optional(),
+      receiptPath: z.string().max(500).nullable().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: id, error } = await this.client.rpc("rpc_record_expense", {
+      p_household_id: data.householdId,
+      p_envelope_id: data.envelopeId,
+      p_amount: data.amount,
+      p_currency: data.currency,
+      p_description: data.description,
+      p_mission_id: data.missionId ?? null,
+      p_source_ledger_account_id: data.sourceLedgerAccountId ?? null,
+      p_merchant_name: data.merchantName || null,
+      p_category: data.category || null,
+      p_payment_method: data.paymentMethod,
+      p_occurred_at: data.occurredAt ?? new Date().toISOString(),
+      p_receipt_path: data.receiptPath ?? null,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("exp"),
+    });
+    if (error) throw new Error(error.message);
+    return id as string;
+  }
+
+  async returnMissionCash(input: {
+    householdId: string;
+    missionId: string;
+    amount: number;
+    returnToPool?: boolean;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      missionId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      returnToPool: z.boolean().default(false),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: txId, error } = await this.client.rpc("rpc_return_mission_cash", {
+      p_household_id: data.householdId,
+      p_mission_id: data.missionId,
+      p_amount: data.amount,
+      p_return_to_pool: data.returnToPool,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("ret"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async initiateCashTransfer(input: {
+    householdId: string;
+    toUserId: string;
+    amount: number;
+    currency: string;
+    purpose: string;
+    missionId?: string | null;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      toUserId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      currency: currencySchema,
+      purpose: z.string().trim().min(2).max(240),
+      missionId: z.string().uuid().nullable().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: id, error } = await this.client.rpc("rpc_initiate_cash_transfer", {
+      p_household_id: data.householdId,
+      p_to_user_id: data.toUserId,
+      p_amount: data.amount,
+      p_currency: data.currency,
+      p_purpose: data.purpose,
+      p_mission_id: data.missionId ?? null,
+    });
+    if (error) throw new Error(error.message);
+    return id as string;
+  }
+
+  async confirmCashTransfer(input: {
+    householdId: string;
+    transferId: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const { data: txId, error } = await this.client.rpc("rpc_confirm_cash_transfer", {
+      p_household_id: input.householdId,
+      p_transfer_id: input.transferId,
+      p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("ct"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async rejectCashTransfer(input: {
+    householdId: string;
+    transferId: string;
+    reason?: string;
+  }): Promise<void> {
+    const { error } = await this.client.rpc("rpc_reject_cash_transfer", {
+      p_household_id: input.householdId,
+      p_transfer_id: input.transferId,
+      p_reason: input.reason ?? null,
+    });
+    if (error) throw new Error(error.message);
+  }
+
+  async settleReimbursement(input: {
+    householdId: string;
+    reimbursementId: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const { data: txId, error } = await this.client.rpc("rpc_settle_reimbursement", {
+      p_household_id: input.householdId,
+      p_reimbursement_id: input.reimbursementId,
+      p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("reimb"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async cancelReimbursement(input: {
+    householdId: string;
+    reimbursementId: string;
+    newStatus: "rejected" | "cancelled";
+    reason?: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const { data: txId, error } = await this.client.rpc("rpc_cancel_reimbursement", {
+      p_household_id: input.householdId,
+      p_reimbursement_id: input.reimbursementId,
+      p_new_status: input.newStatus,
+      p_reason: input.reason ?? null,
+      p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("reimb_cx"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async contributeSavings(input: {
+    householdId: string;
+    savingsAccountId: string;
+    sourceLedgerAccountId: string;
+    amount: number;
+    description?: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      savingsAccountId: z.string().uuid(),
+      sourceLedgerAccountId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      description: z.string().trim().min(2).max(240).default("Savings contribution"),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: txId, error } = await this.client.rpc("rpc_contribute_savings", {
+      p_household_id: data.householdId,
+      p_savings_account_id: data.savingsAccountId,
+      p_source_ledger_account_id: data.sourceLedgerAccountId,
+      p_amount: data.amount,
+      p_description: data.description,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("sav_dep"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async requestSavingsWithdrawal(input: {
+    householdId: string;
+    savingsAccountId: string;
+    destinationLedgerAccountId: string;
+    amount: number;
+    purpose: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      savingsAccountId: z.string().uuid(),
+      destinationLedgerAccountId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      purpose: z.string().trim().min(2).max(240),
+    });
+    const data = schema.parse(input);
+    const { data: id, error } = await this.client.rpc("rpc_request_savings_withdrawal", {
+      p_household_id: data.householdId,
+      p_savings_account_id: data.savingsAccountId,
+      p_destination_ledger_account_id: data.destinationLedgerAccountId,
+      p_amount: data.amount,
+      p_purpose: data.purpose,
+    });
+    if (error) throw new Error(error.message);
+    return id as string;
+  }
+
+  async decideSavingsWithdrawal(input: {
+    householdId: string;
+    requestId: string;
+    decision: "approved" | "rejected";
+    comment?: string;
+  }): Promise<string> {
+    const { data: status, error } = await this.client.rpc("rpc_decide_savings_withdrawal", {
+      p_household_id: input.householdId,
+      p_request_id: input.requestId,
+      p_decision: input.decision,
+      p_comment: input.comment ?? null,
+    });
+    if (error) throw new Error(error.message);
+    return status as string;
+  }
+
+  async executeSavingsWithdrawal(input: {
+    householdId: string;
+    requestId: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const { data: txId, error } = await this.client.rpc("rpc_execute_savings_withdrawal", {
+      p_household_id: input.householdId,
+      p_request_id: input.requestId,
+      p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("sav_wd"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async createMoneyRequest(input: {
+    householdId: string;
+    recipientUserId: string;
+    amount: number;
+    currency: string;
+    purpose: string;
+    envelopeId?: string | null;
+    dueDate?: string | null;
+    assignToCustody?: boolean;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      recipientUserId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      currency: currencySchema,
+      purpose: z.string().trim().min(2).max(240),
+      envelopeId: z.string().uuid().nullable().optional(),
+      dueDate: z.string().nullable().optional(),
+      assignToCustody: z.boolean().default(true),
+    });
+    const data = schema.parse(input);
+    const { data: id, error } = await this.client.rpc("rpc_create_money_request", {
+      p_household_id: data.householdId,
+      p_recipient_user_id: data.recipientUserId,
+      p_amount: data.amount,
+      p_currency: data.currency,
+      p_purpose: data.purpose,
+      p_envelope_id: data.envelopeId ?? null,
+      p_due_date: data.dueDate || null,
+      p_assign_to_custody: data.assignToCustody,
+    });
+    if (error) throw new Error(error.message);
+    return id as string;
+  }
+
+  async updateMoneyRequestStatus(input: {
+    householdId: string;
+    requestId: string;
+    action: "approve" | "reject" | "send" | "confirm_received" | "cancel";
+    sourceLedgerAccountId?: string | null;
+    notes?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const { data: status, error } = await this.client.rpc("rpc_update_money_request_status", {
+      p_household_id: input.householdId,
+      p_request_id: input.requestId,
+      p_action: input.action,
+      p_source_ledger_account_id: input.sourceLedgerAccountId ?? null,
+      p_notes: input.notes ?? null,
+      p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("mr"),
+    });
+    if (error) throw new Error(error.message);
+    return status as string;
+  }
+
+  async submitReconciliation(input: {
+    householdId: string;
+    currency: string;
+    reportedBalance: number;
+    explanation?: string | null;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      currency: currencySchema,
+      reportedBalance: nonNegativeAmountSchema,
+      explanation: z.string().max(400).nullable().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: id, error } = await this.client.rpc("rpc_submit_reconciliation", {
+      p_household_id: data.householdId,
+      p_currency: data.currency,
+      p_reported_balance: data.reportedBalance,
+      p_explanation: data.explanation ?? null,
+    });
+    if (error) throw new Error(error.message);
+    return id as string;
+  }
+
+  async resolveDiscrepancy(input: {
+    householdId: string;
+    discrepancyId: string;
+    postAdjustment: boolean;
+    notes?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string | null> {
+    const { data: txId, error } = await this.client.rpc("rpc_resolve_discrepancy", {
+      p_household_id: input.householdId,
+      p_discrepancy_id: input.discrepancyId,
+      p_post_adjustment: input.postAdjustment,
+      p_notes: input.notes ?? null,
+      p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("disc"),
+    });
+    if (error) throw new Error(error.message);
+    return (txId as string | null) ?? null;
+  }
 }

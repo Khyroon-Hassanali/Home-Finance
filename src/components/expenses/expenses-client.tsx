@@ -1,0 +1,460 @@
+"use client";
+
+import { useState, useMemo } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import {
+  AlertTriangle,
+  Loader2,
+  Paperclip,
+  Plus,
+  Receipt,
+  Search,
+} from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { createClient } from "@/lib/supabase/client";
+import { FinancialEngine } from "@/lib/finance/engine";
+import { formatMoney } from "@/lib/finance/money";
+import { formatDateTime } from "@/lib/utils";
+
+export interface ExpenseListItem {
+  id: string;
+  envelope_id: string | null;
+  envelope_name: string | null;
+  mission_id: string | null;
+  merchant_name: string | null;
+  category: string | null;
+  amount: string;
+  currency: string;
+  payment_method: string;
+  description: string;
+  receipt_path: string | null;
+  is_wrong_envelope: boolean;
+  occurred_at: string;
+}
+
+export interface OpenMissionOption {
+  id: string;
+  purpose: string;
+  source_envelope_id: string;
+  source_envelope_name: string;
+  currency: string;
+  remaining: number;
+}
+
+interface ExpensesClientProps {
+  householdId: string;
+  userId: string;
+  baseCurrency: string;
+  canRecordExpense: boolean;
+  initialMissionId?: string | null;
+  envelopes: Array<{ id: string; name: string; currency: string; balance: string }>;
+  accounts: Array<{ ledger_account_id: string; name: string; currency: string; balance: string }>;
+  openMissions: OpenMissionOption[];
+  merchants: string[];
+  expenses: ExpenseListItem[];
+}
+
+export function ExpensesClient({
+  householdId,
+  userId,
+  baseCurrency,
+  canRecordExpense,
+  initialMissionId,
+  envelopes,
+  accounts,
+  openMissions,
+  merchants,
+  expenses,
+}: ExpensesClientProps) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+  const [search, setSearch] = useState("");
+  const [filterEnv, setFilterEnv] = useState("all");
+
+  // Entry dialog
+  const [open, setOpen] = useState(Boolean(initialMissionId));
+  const [sourceMode, setSourceMode] = useState<"envelope" | "mission" | "account">(
+    initialMissionId ? "mission" : "envelope"
+  );
+  const [envelopeId, setEnvelopeId] = useState(envelopes[0]?.id ?? "");
+  const [missionId, setMissionId] = useState(initialMissionId ?? openMissions[0]?.id ?? "");
+  const [sourceAccountId, setSourceAccountId] = useState(accounts[0]?.ledger_account_id ?? "");
+  const [amount, setAmount] = useState("");
+  const [description, setDescription] = useState("");
+  const [merchantName, setMerchantName] = useState("");
+  const [category, setCategory] = useState("");
+  const [paymentMethod, setPaymentMethod] = useState("cash");
+  const [receiptFile, setReceiptFile] = useState<File | null>(null);
+
+  const selectedEnv = envelopes.find((e) => e.id === envelopeId);
+  const selectedMission = openMissions.find((m) => m.id === missionId);
+  const selectedAccount = accounts.find((a) => a.ledger_account_id === sourceAccountId);
+
+  const effectiveCurrency =
+    sourceMode === "mission"
+      ? selectedMission?.currency ?? baseCurrency
+      : sourceMode === "account"
+        ? selectedAccount?.currency ?? baseCurrency
+        : selectedEnv?.currency ?? baseCurrency;
+
+  const isWrongEnvelope =
+    sourceMode === "mission" &&
+    selectedMission &&
+    envelopeId &&
+    envelopeId !== selectedMission.source_envelope_id;
+
+  const filteredExpenses = useMemo(() => {
+    return expenses.filter((e) => {
+      if (filterEnv !== "all" && e.envelope_id !== filterEnv) return false;
+      if (search.trim()) {
+        const q = search.toLowerCase();
+        const hay = `${e.description} ${e.merchant_name ?? ""} ${e.envelope_name ?? ""}`.toLowerCase();
+        if (!hay.includes(q)) return false;
+      }
+      return true;
+    });
+  }, [expenses, filterEnv, search]);
+
+  async function handleSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const supabase = createClient();
+      let receiptPath: string | null = null;
+
+      if (receiptFile) {
+        const safeName = receiptFile.name.replace(/[^a-zA-Z0-9._-]/g, "_");
+        const storagePath = `${householdId}/${crypto.randomUUID()}-${safeName}`;
+        const { error: uploadErr } = await supabase.storage
+          .from("receipts")
+          .upload(storagePath, receiptFile, { upsert: false });
+        if (uploadErr) {
+          toast.warning(`Expense will save without receipt (storage upload failed: ${uploadErr.message})`);
+        } else {
+          receiptPath = storagePath;
+        }
+      }
+
+      const engine = new FinancialEngine(supabase);
+      const expenseId = await engine.recordExpense({
+        householdId,
+        envelopeId: envelopeId || null,
+        amount: Number(amount),
+        currency: effectiveCurrency,
+        description,
+        missionId: sourceMode === "mission" ? missionId : null,
+        sourceLedgerAccountId: sourceMode === "account" ? sourceAccountId : null,
+        merchantName: merchantName || null,
+        category: category || null,
+        paymentMethod,
+        receiptPath,
+      });
+
+      if (receiptPath) {
+        await supabase.from("attachments").insert({
+          household_id: householdId,
+          entity_type: "expense",
+          entity_id: expenseId,
+          storage_path: receiptPath,
+          file_name: receiptFile!.name,
+          mime_type: receiptFile!.type,
+          size_bytes: receiptFile!.size,
+          uploaded_by: userId,
+        });
+      }
+
+      toast.success(
+        isWrongEnvelope
+          ? "Expense recorded & reimbursement obligation created automatically"
+          : "Expense recorded to ledger"
+      );
+      setOpen(false);
+      setAmount("");
+      setDescription("");
+      setMerchantName("");
+      setCategory("");
+      setReceiptFile(null);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to record expense");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Expenses &amp; Receipts</h1>
+          <p className="text-sm text-muted-foreground">
+            Record real household purchases directly from envelopes, bank accounts, or active spending missions.
+          </p>
+        </div>
+
+        {canRecordExpense ? (
+          <Dialog open={open} onOpenChange={setOpen}>
+            <DialogTrigger asChild>
+              <Button size="sm">
+                <Plus className="h-4 w-4" />
+                Record Expense
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle className="flex items-center gap-2">
+                  <Receipt className="h-5 w-5 text-primary" />
+                  Fast Expense Entry
+                </DialogTitle>
+                <DialogDescription>
+                  Actual spending is logged separately from cash withdrawals.
+                </DialogDescription>
+              </DialogHeader>
+              <form onSubmit={handleSubmit} className="space-y-4">
+                <div className="space-y-1.5">
+                  <Label>Funding Source</Label>
+                  <Select
+                    value={sourceMode}
+                    onValueChange={(v) => setSourceMode(v as "envelope" | "mission" | "account")}
+                  >
+                    <SelectTrigger><SelectValue /></SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="envelope">Direct from Envelope</SelectItem>
+                      <SelectItem value="mission" disabled={openMissions.length === 0}>
+                        From Active Spending Mission ({openMissions.length})
+                      </SelectItem>
+                      <SelectItem value="account" disabled={accounts.length === 0}>
+                        Direct from Bank / Cash Account
+                      </SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {sourceMode === "mission" ? (
+                  <div className="space-y-1.5">
+                    <Label>Spending Mission (cash used)</Label>
+                    <Select value={missionId} onValueChange={setMissionId}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {openMissions.map((m) => (
+                          <SelectItem key={m.id} value={m.id}>
+                            {m.purpose} — {m.source_envelope_name} ({formatMoney(m.remaining, m.currency)} left)
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+
+                {sourceMode === "account" ? (
+                  <div className="space-y-1.5">
+                    <Label>Bank / Cash Account</Label>
+                    <Select value={sourceAccountId} onValueChange={setSourceAccountId}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.ledger_account_id} value={a.ledger_account_id}>
+                            {a.name} ({formatMoney(a.balance, a.currency)})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+
+                <div className="space-y-1.5">
+                  <Label>Expense Envelope (Category)</Label>
+                  <Select value={envelopeId} onValueChange={setEnvelopeId}>
+                    <SelectTrigger><SelectValue placeholder="Choose envelope" /></SelectTrigger>
+                    <SelectContent>
+                      {envelopes.map((e) => (
+                        <SelectItem key={e.id} value={e.id}>
+                          {e.name} ({formatMoney(e.balance, e.currency)})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {isWrongEnvelope ? (
+                  <Alert variant="warning">
+                    <AlertTriangle className="h-4 w-4" />
+                    <AlertTitle>Wrong-envelope spending detected</AlertTitle>
+                    <AlertDescription>
+                      This purchase uses cash from <strong>{selectedMission.source_envelope_name}</strong> but is tagged to{" "}
+                      <strong>{selectedEnv?.name}</strong>. The system will deduct{" "}
+                      <strong>{selectedEnv?.name}</strong> and automatically open a reimbursement obligation back to{" "}
+                      <strong>{selectedMission.source_envelope_name}</strong>.
+                    </AlertDescription>
+                  </Alert>
+                ) : null}
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>Amount ({effectiveCurrency})</Label>
+                    <Input type="number" step="any" min="0" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Payment method</Label>
+                    <Select value={paymentMethod} onValueChange={setPaymentMethod}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="cash">Cash</SelectItem>
+                        <SelectItem value="mobile_money">Mobile Money</SelectItem>
+                        <SelectItem value="card">Debit / Bank Card</SelectItem>
+                        <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Description</Label>
+                  <Input required placeholder="Fresh vegetables & milk" value={description} onChange={(e) => setDescription(e.target.value)} />
+                </div>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label>Merchant (optional)</Label>
+                    <Input
+                      list="household-merchants"
+                      placeholder="Shoppers Plaza"
+                      value={merchantName}
+                      onChange={(e) => setMerchantName(e.target.value)}
+                    />
+                    <datalist id="household-merchants">
+                      {merchants.map((m) => <option key={m} value={m} />)}
+                    </datalist>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Category tag (optional)</Label>
+                    <Input placeholder="Food" value={category} onChange={(e) => setCategory(e.target.value)} />
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Receipt attachment (optional)</Label>
+                  <Input
+                    type="file"
+                    accept="image/*,application/pdf"
+                    onChange={(e) => setReceiptFile(e.target.files?.[0] ?? null)}
+                  />
+                </div>
+
+                <DialogFooter>
+                  <Button type="submit" disabled={busy}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    Save Expense
+                  </Button>
+                </DialogFooter>
+              </form>
+            </DialogContent>
+          </Dialog>
+        ) : null}
+      </div>
+
+      {/* Filters */}
+      <div className="flex flex-col gap-3 sm:flex-row">
+        <div className="relative flex-1">
+          <Search className="h-4 w-4 absolute left-3 top-3 text-muted-foreground" />
+          <Input
+            placeholder="Search description, merchant, or envelope..."
+            value={search}
+            onChange={(e) => setSearch(e.target.value)}
+            className="pl-9"
+          />
+        </div>
+        <Select value={filterEnv} onValueChange={setFilterEnv}>
+          <SelectTrigger className="w-full sm:w-56">
+            <SelectValue placeholder="All envelopes" />
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="all">All envelopes</SelectItem>
+            {envelopes.map((e) => (
+              <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+      </div>
+
+      {/* Expenses Table */}
+      <Card>
+        <CardHeader>
+          <CardTitle>Recorded Expenses ({filteredExpenses.length})</CardTitle>
+          <CardDescription>Immutable ledger-backed purchases</CardDescription>
+        </CardHeader>
+        <CardContent>
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Date</TableHead>
+                <TableHead>Description</TableHead>
+                <TableHead>Envelope</TableHead>
+                <TableHead>Merchant</TableHead>
+                <TableHead>Flags</TableHead>
+                <TableHead className="text-right">Amount</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {filteredExpenses.length === 0 ? (
+                <TableRow>
+                  <TableCell colSpan={6} className="text-center py-8 text-muted-foreground">
+                    No expenses recorded yet.
+                  </TableCell>
+                </TableRow>
+              ) : (
+                filteredExpenses.map((e) => (
+                  <TableRow key={e.id}>
+                    <TableCell className="text-muted-foreground whitespace-nowrap">
+                      {formatDateTime(e.occurred_at)}
+                    </TableCell>
+                    <TableCell className="font-medium">{e.description}</TableCell>
+                    <TableCell>{e.envelope_name ?? "—"}</TableCell>
+                    <TableCell className="text-muted-foreground">{e.merchant_name ?? "—"}</TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {e.is_wrong_envelope ? <Badge variant="warning">Reimbursed</Badge> : null}
+                        {e.mission_id ? <Badge variant="info">Mission</Badge> : null}
+                        {e.receipt_path ? (
+                          <Badge variant="outline" className="gap-1">
+                            <Paperclip className="h-3 w-3" /> Receipt
+                          </Badge>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">
+                      {formatMoney(e.amount, e.currency)}
+                    </TableCell>
+                  </TableRow>
+                ))
+              )}
+            </TableBody>
+          </Table>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
