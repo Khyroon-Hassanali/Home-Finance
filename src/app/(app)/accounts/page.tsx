@@ -63,6 +63,8 @@ export default async function AccountsPage() {
     <AccountsClient
       householdId={ctx.household.id}
       baseCurrency={ctx.household.base_currency}
+      declaredCurrencies={ctx.declaredCurrencies}
+      declaredCryptos={ctx.declaredCryptos}
       liveRatesToBase={liveFx.ratesToBase}
       canManageAccounts={canPerform(ctx.membership, "manage_accounts")}
       canRecordIncome={canPerform(ctx.membership, "record_income")}

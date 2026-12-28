@@ -94,6 +94,7 @@ interface BillingClientProps {
   upgradeRequests: UpgradeRequestItem[];
   unlimitedAccounts?: UnlimitedAccountItem[];
   founderUpgradeRequests?: FounderUpgradeRequestItem[];
+  embedded?: boolean;
 }
 
 export function BillingClient({
@@ -109,6 +110,7 @@ export function BillingClient({
   upgradeRequests,
   unlimitedAccounts = [],
   founderUpgradeRequests = [],
+  embedded = false,
 }: BillingClientProps) {
   const router = useRouter();
   const [busyPlan, setBusyPlan] = useState<string | null>(null);
@@ -273,13 +275,15 @@ export function BillingClient({
 
   return (
     <div className="space-y-6">
-      <div>
-        <h1 className="text-2xl font-bold tracking-tight">Billing &amp; Subscription</h1>
-        <p className="text-sm text-muted-foreground">
-          Manage the subscription plan, 14-day trial status, and workspace limits for{" "}
-          <strong>{householdName}</strong>.
-        </p>
-      </div>
+      {!embedded ? (
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Billing &amp; Subscription</h1>
+          <p className="text-sm text-muted-foreground">
+            Manage the subscription plan, 14-day trial status, and workspace limits for{" "}
+            <strong>{householdName}</strong>.
+          </p>
+        </div>
+      ) : null}
 
       {/* Current Plan Summary */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">

@@ -1,13 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useTheme } from "next-themes";
 import { startRegistration } from "@simplewebauthn/browser";
 import { toast } from "sonner";
 import {
   Check,
+  Coins,
   Copy,
+  CreditCard,
   Fingerprint,
   Home,
   Loader2,
@@ -18,15 +20,12 @@ import {
   Shield,
   Sun,
   Trash2,
+  User,
   Users,
 } from "lucide-react";
 import { Progress } from "@/components/ui/progress";
 import { useThemeCustomization } from "@/components/layout/theme-provider";
-import {
-  COLOR_SCHEMES,
-  UI_DENSITIES,
-  UI_RADII,
-} from "@/lib/theme/palettes";
+import { COLOR_SCHEMES, UI_DENSITIES, UI_RADII } from "@/lib/theme/palettes";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -50,9 +49,12 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { CurrencyMultiSelect } from "@/components/settings/currency-multi-select";
+import { BillingClient } from "@/components/billing/billing-client";
 import { createClient } from "@/lib/supabase/client";
 import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
 import { ROLE_LABELS, type HouseholdRole } from "@/lib/auth/permissions";
+import type { ComputedSubscription, SubscriptionPlan } from "@/lib/saas/plans";
 import { formatShortDate } from "@/lib/utils";
 
 interface SettingsMember {
@@ -73,6 +75,60 @@ interface InvitationItem {
   accepted_at: string | null;
 }
 
+export interface EmbeddedBillingProps {
+  householdId: string;
+  householdName: string;
+  baseCurrency: string;
+  canManageHousehold: boolean;
+  isFounder?: boolean;
+  subscription: ComputedSubscription;
+  plans: SubscriptionPlan[];
+  usage: {
+    members: number;
+    accounts: number;
+    envelopes: number;
+  };
+  stripeConfigured: boolean;
+  upgradeRequests: Array<{
+    id: string;
+    plan_code: string;
+    billing_interval: string;
+    billing_currency: string;
+    payment_method_preference: string;
+    status: string;
+    notes: string | null;
+    created_at: string;
+    requested_members?: number | null;
+    requested_accounts?: number | null;
+    requested_envelopes?: number | null;
+    quoted_amount?: number | null;
+  }>;
+  unlimitedAccounts?: Array<{
+    email: string;
+    is_founder: boolean;
+    note: string | null;
+    created_at: string;
+  }>;
+  founderUpgradeRequests?: Array<{
+    id: string;
+    household_id: string;
+    household_name: string;
+    plan_code: string;
+    plan_name: string;
+    billing_interval: string;
+    billing_currency: string;
+    payment_method_preference: string;
+    contact_email: string;
+    notes: string | null;
+    status: string;
+    created_at: string;
+    requested_members?: number | null;
+    requested_accounts?: number | null;
+    requested_envelopes?: number | null;
+    quoted_amount?: number | null;
+  }>;
+}
+
 interface SettingsClientProps {
   household: {
     id: string;
@@ -84,9 +140,14 @@ interface SettingsClientProps {
     daily_reconciliation_time: string;
     enabled_modules?: HouseholdModules;
     declared_currencies?: string[];
+    declared_cryptos?: string[];
   };
   liveRatesToBase?: Record<string, number>;
   currentUserId: string;
+  userProfile: {
+    fullName: string;
+    email: string;
+  };
   canManageHousehold: boolean;
   canManageMembers: boolean;
   members: SettingsMember[];
@@ -97,19 +158,51 @@ interface SettingsClientProps {
     ui_radius: string;
     ui_density: string;
   };
+  billingProps: EmbeddedBillingProps;
+}
+
+type SettingsTabId =
+  | "household"
+  | "currencies"
+  | "members"
+  | "billing"
+  | "appearance"
+  | "account";
+
+function normalizeTab(raw: string | null): SettingsTabId {
+  switch (raw) {
+    case "currencies":
+      return "currencies";
+    case "members":
+    case "users":
+      return "members";
+    case "billing":
+      return "billing";
+    case "appearance":
+      return "appearance";
+    case "account":
+    case "security":
+      return "account";
+    case "household":
+    default:
+      return "household";
+  }
 }
 
 export function SettingsClient({
   household,
   liveRatesToBase = {},
   currentUserId,
+  userProfile,
   canManageHousehold,
   canManageMembers,
   members,
   invitations,
   initialAppearance,
+  billingProps,
 }: SettingsClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const { theme, setTheme, resolvedTheme } = useTheme();
   const {
     colorScheme,
@@ -122,6 +215,23 @@ export function SettingsClient({
     persistThemeMode,
   } = useThemeCustomization();
   const [busy, setBusy] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<SettingsTabId>(() =>
+    normalizeTab(searchParams.get("tab"))
+  );
+
+  useEffect(() => {
+    const requested = searchParams.get("tab");
+    if (requested) {
+      setActiveTab(normalizeTab(requested));
+    }
+  }, [searchParams]);
+
+  function handleTabChange(next: string) {
+    const valid = normalizeTab(next);
+    setActiveTab(valid);
+    router.replace(`/settings?tab=${valid}`, { scroll: false });
+  }
 
   useEffect(() => {
     if (initialAppearance) {
@@ -145,6 +255,12 @@ export function SettingsClient({
   const [declaredCurrencies, setDeclaredCurrencies] = useState<string[]>(
     household.declared_currencies ?? [household.base_currency, "USD"]
   );
+  const [declaredCryptos, setDeclaredCryptos] = useState<string[]>(
+    household.declared_cryptos ?? ["BTC", "ETH", "USDT"]
+  );
+
+  // Account profile form
+  const [profileName, setProfileName] = useState(userProfile.fullName);
 
   // Invite form
   const [invEmail, setInvEmail] = useState("");
@@ -179,17 +295,14 @@ export function SettingsClient({
         toast.error("Keep at least one module enabled.");
         return;
       }
-      const finalCurrencies = Array.from(new Set([baseCcy, ...declaredCurrencies]));
       const { error } = await createClient()
         .from("households")
         .update({
           name: hhName.trim(),
-          base_currency: baseCcy,
           budget_start_day: Number(startDay),
           expected_salary_day: Number(salaryDay),
           daily_reconciliation_time: reconTime,
           enabled_modules: modules,
-          declared_currencies: finalCurrencies,
           updated_at: new Date().toISOString(),
         })
         .eq("id", household.id);
@@ -198,6 +311,53 @@ export function SettingsClient({
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save settings");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveCurrencies(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const finalCurrencies = Array.from(new Set([baseCcy, ...declaredCurrencies]));
+      const finalCryptos = Array.from(new Set(declaredCryptos));
+      const { error } = await createClient()
+        .from("households")
+        .update({
+          base_currency: baseCcy,
+          declared_currencies: finalCurrencies,
+          declared_cryptos: finalCryptos,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", household.id);
+      if (error) throw new Error(error.message);
+      toast.success("Currencies & crypto assets updated");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save currencies");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function saveProfile(e: React.FormEvent) {
+    e.preventDefault();
+    if (!profileName.trim()) {
+      toast.error("Enter your display name.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await createClient()
+        .from("profiles")
+        .update({ full_name: profileName.trim() })
+        .eq("id", currentUserId);
+      if (error) throw new Error(error.message);
+      toast.success("Account profile updated");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update profile");
     } finally {
       setBusy(false);
     }
@@ -341,18 +501,33 @@ export function SettingsClient({
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Settings</h1>
         <p className="text-sm text-muted-foreground">
-          Configure household rules, member permissions, PIN &amp; biometric security, and appearance.
+          Configure household rules, currencies &amp; crypto, users, billing, appearance, and account security.
         </p>
       </div>
 
-      <Tabs defaultValue="household">
-        <TabsList>
-          <TabsTrigger value="household"><Home className="h-4 w-4 mr-1.5" />Household</TabsTrigger>
-          <TabsTrigger value="members"><Users className="h-4 w-4 mr-1.5" />Members</TabsTrigger>
-          <TabsTrigger value="security"><Shield className="h-4 w-4 mr-1.5" />Security</TabsTrigger>
-          <TabsTrigger value="appearance"><Palette className="h-4 w-4 mr-1.5" />Appearance</TabsTrigger>
+      <Tabs value={activeTab} onValueChange={handleTabChange}>
+        <TabsList className="w-full justify-start overflow-x-auto flex-nowrap">
+          <TabsTrigger value="household" className="shrink-0">
+            <Home className="h-4 w-4 mr-1.5" />Household
+          </TabsTrigger>
+          <TabsTrigger value="currencies" className="shrink-0">
+            <Coins className="h-4 w-4 mr-1.5" />Currencies
+          </TabsTrigger>
+          <TabsTrigger value="members" className="shrink-0">
+            <Users className="h-4 w-4 mr-1.5" />Users
+          </TabsTrigger>
+          <TabsTrigger value="billing" className="shrink-0">
+            <CreditCard className="h-4 w-4 mr-1.5" />Billing &amp; Plan
+          </TabsTrigger>
+          <TabsTrigger value="appearance" className="shrink-0">
+            <Palette className="h-4 w-4 mr-1.5" />Appearance
+          </TabsTrigger>
+          <TabsTrigger value="account" className="shrink-0">
+            <User className="h-4 w-4 mr-1.5" />Account
+          </TabsTrigger>
         </TabsList>
 
+        {/* 1. HOUSEHOLD */}
         <TabsContent value="household">
           <Card>
             <CardHeader>
@@ -363,90 +538,43 @@ export function SettingsClient({
               <form onSubmit={saveHousehold} className="space-y-4 max-w-lg">
                 <div className="space-y-1.5">
                   <Label>Household name</Label>
-                  <Input value={hhName} onChange={(e) => setHhName(e.target.value)} disabled={!canManageHousehold} />
+                  <Input
+                    value={hhName}
+                    onChange={(e) => setHhName(e.target.value)}
+                    disabled={!canManageHousehold}
+                  />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="space-y-1.5">
-                    <Label>Base currency</Label>
-                    <Select value={baseCcy} onValueChange={setBaseCcy} disabled={!canManageHousehold}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
-                      <SelectContent>
-                        {FIAT_CURRENCY_CODES.map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label>Daily reconciliation time</Label>
-                    <Input type="time" value={reconTime} onChange={(e) => setReconTime(e.target.value)} disabled={!canManageHousehold} />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label>Budget start day (1–28)</Label>
-                    <Input type="number" min={1} max={28} value={startDay} onChange={(e) => setStartDay(e.target.value)} disabled={!canManageHousehold} />
+                    <Label>Budget start day</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={28}
+                      value={startDay}
+                      onChange={(e) => setStartDay(e.target.value)}
+                      disabled={!canManageHousehold}
+                    />
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Expected salary day (1–31)</Label>
-                    <Input type="number" min={1} max={31} value={salaryDay} onChange={(e) => setSalaryDay(e.target.value)} disabled={!canManageHousehold} />
+                    <Label>Salary day</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={31}
+                      value={salaryDay}
+                      onChange={(e) => setSalaryDay(e.target.value)}
+                      disabled={!canManageHousehold}
+                    />
                   </div>
-                </div>
-
-                {/* Declared Foreign Currencies */}
-                <div className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
-                  <div>
-                    <Label className="text-sm font-semibold">Declared Foreign Currencies</Label>
-                    <p className="text-xs text-muted-foreground">
-                      Select any additional currencies your household uses for income and expenses.
-                      Live rates to {baseCcy} appear automatically underneath foreign amounts.
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    {FIAT_CURRENCY_CODES.map((code) => {
-                      const isBase = code === baseCcy;
-                      const checked = isBase || declaredCurrencies.includes(code);
-                      const rate = liveRatesToBase[code];
-                      const rateText =
-                        !isBase && rate && Number.isFinite(rate)
-                          ? rate >= 0.01
-                            ? `1 ${code} = ${rate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${baseCcy}`
-                            : `1 ${baseCcy} = ${(1 / rate).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${code}`
-                          : null;
-                      const id = `ccy-decl-${code}`;
-                      return (
-                        <label
-                          key={code}
-                          htmlFor={id}
-                          className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors ${
-                            isBase || !canManageHousehold ? "opacity-80" : "cursor-pointer"
-                          } ${checked ? "border-primary/40 bg-accent/40" : "border-border bg-card"}`}
-                        >
-                          <Checkbox
-                            id={id}
-                            checked={checked}
-                            disabled={isBase || !canManageHousehold}
-                            onCheckedChange={(val) => {
-                              setDeclaredCurrencies((prev) =>
-                                val === true
-                                  ? Array.from(new Set([...prev, code]))
-                                  : prev.filter((c) => c !== code)
-                              );
-                            }}
-                            className="mt-0.5"
-                          />
-                          <div className="min-w-0 leading-tight">
-                            <p className="font-medium">
-                              {code} — {CURRENCIES[code]?.name}
-                              {isBase ? <span className="ml-1.5 text-[10px] text-primary">(Base)</span> : null}
-                            </p>
-                            {rateText ? (
-                              <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
-                                {rateText}
-                              </p>
-                            ) : null}
-                          </div>
-                        </label>
-                      );
-                    })}
+                  <div className="space-y-1.5">
+                    <Label>Reconcile time</Label>
+                    <Input
+                      type="time"
+                      value={reconTime}
+                      onChange={(e) => setReconTime(e.target.value)}
+                      disabled={!canManageHousehold}
+                    />
                   </div>
                 </div>
 
@@ -509,23 +637,102 @@ export function SettingsClient({
                 {canManageHousehold ? (
                   <Button type="submit" disabled={busy}>
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                    Save Changes
+                    Save Household Changes
                   </Button>
                 ) : (
-                  <p className="text-xs text-muted-foreground">Only household owners can modify these settings.</p>
+                  <p className="text-xs text-muted-foreground">
+                    Only household owners can modify these settings.
+                  </p>
                 )}
               </form>
             </CardContent>
           </Card>
         </TabsContent>
 
+        {/* 2. CURRENCIES & CRYPTO */}
+        <TabsContent value="currencies">
+          <Card>
+            <CardHeader>
+              <CardTitle>Currencies &amp; Crypto Assets</CardTitle>
+              <CardDescription>
+                Choose your base currency, search and tick any foreign fiat currencies, and declare
+                the crypto assets your household tracks separately.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={saveCurrencies} className="space-y-6 max-w-2xl">
+                <div className="space-y-1.5 max-w-xs">
+                  <Label>Base currency</Label>
+                  <Select value={baseCcy} onValueChange={setBaseCcy} disabled={!canManageHousehold}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FIAT_CURRENCY_CODES.map((c) => (
+                        <SelectItem key={c} value={c}>
+                          {c} — {CURRENCIES[c]?.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <p className="text-[11px] text-muted-foreground">
+                    Live exchange rates convert foreign balances into {baseCcy} beneath each amount.
+                  </p>
+                </div>
+
+                <div className="rounded-xl border border-border bg-secondary/20 p-4 space-y-5">
+                  <CurrencyMultiSelect
+                    kind="fiat"
+                    label="Declared Foreign Currencies"
+                    description={`Search and tick additional fiat currencies your household uses for income and expenses. Live rates to ${baseCcy} appear automatically.`}
+                    selected={declaredCurrencies}
+                    onChange={setDeclaredCurrencies}
+                    lockedCodes={[baseCcy]}
+                    baseCurrency={baseCcy}
+                    liveRatesToBase={liveRatesToBase}
+                    disabled={!canManageHousehold}
+                    placeholder="Search & tick foreign currencies..."
+                  />
+
+                  <div className="border-t border-border/70 pt-5">
+                    <CurrencyMultiSelect
+                      kind="crypto"
+                      label="Declared Crypto Assets"
+                      description="Search and tick crypto assets (e.g. BTC, ETH, USDT, USDC, SOL) tracked strictly separately from fiat totals."
+                      selected={declaredCryptos}
+                      onChange={setDeclaredCryptos}
+                      disabled={!canManageHousehold}
+                      placeholder="Search & tick crypto assets..."
+                    />
+                  </div>
+                </div>
+
+                {canManageHousehold ? (
+                  <Button type="submit" disabled={busy}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    Save Currencies &amp; Crypto
+                  </Button>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    Only household owners can modify declared currencies and crypto assets.
+                  </p>
+                )}
+              </form>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 3. USERS (MEMBERS & INVITATIONS) */}
         <TabsContent value="members" className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Household Members ({members.length})</CardTitle>
-              <CardDescription>Roles control permissions while mandatory approval rules remain non-bypassable.</CardDescription>
+              <CardTitle>Household Users ({members.length})</CardTitle>
+              <CardDescription>
+                Roles control permissions while mandatory approval rules remain non-bypassable.
+                Invited users share this household&apos;s license strictly inside this household.
+              </CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -543,8 +750,13 @@ export function SettingsClient({
                       </TableCell>
                       <TableCell>
                         {canManageMembers && m.user_id !== currentUserId ? (
-                          <Select value={m.role} onValueChange={(v) => updateMemberRole(m.id, v as HouseholdRole)}>
-                            <SelectTrigger className="w-40"><SelectValue /></SelectTrigger>
+                          <Select
+                            value={m.role}
+                            onValueChange={(v) => updateMemberRole(m.id, v as HouseholdRole)}
+                          >
+                            <SelectTrigger className="w-40">
+                              <SelectValue />
+                            </SelectTrigger>
                             <SelectContent>
                               <SelectItem value="owner">Owner / Admin</SelectItem>
                               <SelectItem value="approver">Approver</SelectItem>
@@ -556,7 +768,9 @@ export function SettingsClient({
                           <Badge variant="outline">{ROLE_LABELS[m.role]}</Badge>
                         )}
                       </TableCell>
-                      <TableCell><Badge variant="success">{m.status}</Badge></TableCell>
+                      <TableCell>
+                        <Badge variant="success">{m.status}</Badge>
+                      </TableCell>
                     </TableRow>
                   ))}
                 </TableBody>
@@ -568,18 +782,31 @@ export function SettingsClient({
             <Card>
               <CardHeader>
                 <CardTitle>Invitations</CardTitle>
-                <CardDescription>Share an invite code for another person to join on the onboarding screen.</CardDescription>
+                <CardDescription>
+                  Share an invite code for another person to join on the onboarding screen.
+                </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
-                <form onSubmit={createInvite} className="flex flex-col gap-3 sm:flex-row sm:items-end">
+                <form
+                  onSubmit={createInvite}
+                  className="flex flex-col gap-3 sm:flex-row sm:items-end"
+                >
                   <div className="flex-1 space-y-1.5">
                     <Label>Email</Label>
-                    <Input type="email" required placeholder="partner@example.com" value={invEmail} onChange={(e) => setInvEmail(e.target.value)} />
+                    <Input
+                      type="email"
+                      required
+                      placeholder="partner@example.com"
+                      value={invEmail}
+                      onChange={(e) => setInvEmail(e.target.value)}
+                    />
                   </div>
                   <div className="w-full sm:w-44 space-y-1.5">
                     <Label>Role</Label>
                     <Select value={invRole} onValueChange={(v) => setInvRole(v as HouseholdRole)}>
-                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
                       <SelectContent>
                         <SelectItem value="approver">Approver</SelectItem>
                         <SelectItem value="member">Member</SelectItem>
@@ -594,124 +821,71 @@ export function SettingsClient({
                 </form>
 
                 {invitations.length > 0 ? (
-                  <Table>
-                    <TableHeader>
-                      <TableRow>
-                        <TableHead>Email</TableHead>
-                        <TableHead>Role</TableHead>
-                        <TableHead>Invite Code</TableHead>
-                        <TableHead>Expires</TableHead>
-                        <TableHead className="text-right">Action</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {invitations.map((inv) => (
-                        <TableRow key={inv.id}>
-                          <TableCell>{inv.email}</TableCell>
-                          <TableCell><Badge variant="secondary">{inv.role}</Badge></TableCell>
-                          <TableCell className="font-mono text-xs">
-                            {inv.accepted_at ? (
-                              <Badge variant="success">Accepted</Badge>
-                            ) : (
-                              <button
-                                type="button"
-                                className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
-                                onClick={() => {
-                                  navigator.clipboard.writeText(inv.token);
-                                  toast.success("Invite code copied");
-                                }}
-                              >
-                                {inv.token.slice(0, 12)}… <Copy className="h-3 w-3" />
-                              </button>
-                            )}
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">{formatShortDate(inv.expires_at)}</TableCell>
-                          <TableCell className="text-right">
-                            {!inv.accepted_at ? (
-                              <Button variant="ghost" size="icon" onClick={() => deleteInvite(inv.id)}>
-                                <Trash2 className="h-4 w-4 text-destructive" />
-                              </Button>
-                            ) : null}
-                          </TableCell>
+                  <div className="overflow-x-auto">
+                    <Table>
+                      <TableHeader>
+                        <TableRow>
+                          <TableHead>Email</TableHead>
+                          <TableHead>Role</TableHead>
+                          <TableHead>Invite Code</TableHead>
+                          <TableHead>Expires</TableHead>
+                          <TableHead className="text-right">Action</TableHead>
                         </TableRow>
-                      ))}
-                    </TableBody>
-                  </Table>
+                      </TableHeader>
+                      <TableBody>
+                        {invitations.map((inv) => (
+                          <TableRow key={inv.id}>
+                            <TableCell>{inv.email}</TableCell>
+                            <TableCell>
+                              <Badge variant="secondary">{inv.role}</Badge>
+                            </TableCell>
+                            <TableCell className="font-mono text-xs">
+                              {inv.accepted_at ? (
+                                <Badge variant="success">Accepted</Badge>
+                              ) : (
+                                <button
+                                  type="button"
+                                  className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
+                                  onClick={() => {
+                                    navigator.clipboard.writeText(inv.token);
+                                    toast.success("Invite code copied");
+                                  }}
+                                >
+                                  {inv.token.slice(0, 12)}… <Copy className="h-3 w-3" />
+                                </button>
+                              )}
+                            </TableCell>
+                            <TableCell className="text-xs text-muted-foreground">
+                              {formatShortDate(inv.expires_at)}
+                            </TableCell>
+                            <TableCell className="text-right">
+                              {!inv.accepted_at ? (
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  onClick={() => deleteInvite(inv.id)}
+                                >
+                                  <Trash2 className="h-4 w-4 text-destructive" />
+                                </Button>
+                              ) : null}
+                            </TableCell>
+                          </TableRow>
+                        ))}
+                      </TableBody>
+                    </Table>
+                  </div>
                 ) : null}
               </CardContent>
             </Card>
           ) : null}
         </TabsContent>
 
-        <TabsContent value="security" className="space-y-6">
-          <Card>
-            <CardHeader>
-              <CardTitle>App Lock PIN (Server-Verified scrypt)</CardTitle>
-              <CardDescription>
-                PINs are salted and hashed with scrypt on the server and never stored in plaintext or local storage.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="space-y-4 max-w-md">
-              <div className="flex items-center gap-2">
-                <Badge variant={pinEnabled ? "success" : "secondary"}>
-                  {pinEnabled ? "PIN Enabled" : "PIN Not Set"}
-                </Badge>
-                <Badge variant={hasWebAuthn ? "info" : "outline"}>
-                  {hasWebAuthn ? "Passkey Registered" : "No Passkey"}
-                </Badge>
-              </div>
-
-              <form onSubmit={handleSetupPin} className="space-y-3">
-                {pinEnabled ? (
-                  <div className="space-y-1.5">
-                    <Label>Current PIN</Label>
-                    <Input type="password" inputMode="numeric" maxLength={8} required value={currentPin} onChange={(e) => setCurrentPin(e.target.value)} />
-                  </div>
-                ) : null}
-                <div className="space-y-1.5">
-                  <Label>{pinEnabled ? "New PIN (4–8 digits)" : "Set PIN (4–8 digits)"}</Label>
-                  <Input type="password" inputMode="numeric" maxLength={8} required value={newPin} onChange={(e) => setNewPin(e.target.value)} />
-                </div>
-                <div className="flex gap-2">
-                  <Button type="submit" disabled={busy}>
-                    {pinEnabled ? "Change PIN" : "Enable PIN"}
-                  </Button>
-                  {pinEnabled ? (
-                    <Button type="button" variant="destructive" disabled={busy || !currentPin} onClick={handleDisablePin}>
-                      Disable PIN
-                    </Button>
-                  ) : null}
-                </div>
-              </form>
-
-              <div className="pt-4 border-t border-border space-y-3">
-                <div className="grid grid-cols-2 gap-3 items-center">
-                  <Label>Auto-lock after (minutes, 0 = off)</Label>
-                  <Input type="number" min={0} max={120} value={autoLockMinutes} onChange={(e) => setAutoLockMinutes(e.target.value)} />
-                </div>
-                <div className="flex items-center justify-between">
-                  <Label>Lock when returning from background</Label>
-                  <Switch checked={lockOnBg} onCheckedChange={setLockOnBg} />
-                </div>
-                <Button variant="outline" size="sm" onClick={handleSaveLockConfig}>
-                  Save Lock Behavior
-                </Button>
-              </div>
-
-              <div className="pt-4 border-t border-border space-y-2">
-                <p className="text-sm font-medium">Biometric / Passkey Unlock (WebAuthn)</p>
-                <p className="text-xs text-muted-foreground">
-                  Uses real platform WebAuthn cryptographic verification — no simulated fingerprint unlock.
-                </p>
-                <Button variant="outline" disabled={busy} onClick={handleRegisterPasskey}>
-                  <Fingerprint className="h-4 w-4" />
-                  Register Device Passkey
-                </Button>
-              </div>
-            </CardContent>
-          </Card>
+        {/* 4. BILLING & PLAN */}
+        <TabsContent value="billing">
+          <BillingClient {...billingProps} embedded />
         </TabsContent>
 
+        {/* 5. APPEARANCE */}
         <TabsContent value="appearance" className="space-y-6">
           <Card>
             <CardHeader>
@@ -768,7 +942,7 @@ export function SettingsClient({
               {/* Color Schemes */}
               <div className="space-y-3">
                 <Label className="text-sm font-semibold">Color Scheme</Label>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                   {COLOR_SCHEMES.map((scheme) => {
                     const active = colorScheme === scheme.id;
                     const primaryHex =
@@ -909,6 +1083,142 @@ export function SettingsClient({
                     <Button type="button" size="sm" variant="outline">View Ledger</Button>
                   </div>
                 </div>
+              </div>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        {/* 6. ACCOUNT & SECURITY */}
+        <TabsContent value="account" className="space-y-6">
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <User className="h-4 w-4 text-primary" />
+                Account Profile
+              </CardTitle>
+              <CardDescription>
+                Update how your name appears across household transactions, approvals, and custody.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={saveProfile} className="space-y-4 max-w-md">
+                <div className="space-y-1.5">
+                  <Label htmlFor="acct-name">Display name</Label>
+                  <Input
+                    id="acct-name"
+                    required
+                    value={profileName}
+                    onChange={(e) => setProfileName(e.target.value)}
+                  />
+                </div>
+                <div className="space-y-1.5">
+                  <Label htmlFor="acct-email">Email address</Label>
+                  <Input id="acct-email" value={userProfile.email} disabled />
+                  <p className="text-[11px] text-muted-foreground">
+                    Managed via your sign-in provider (email, Google, or Microsoft).
+                  </p>
+                </div>
+                <Button type="submit" disabled={busy}>
+                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                  Save Profile
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Shield className="h-4 w-4 text-primary" />
+                App Lock PIN &amp; Passkey Security
+              </CardTitle>
+              <CardDescription>
+                PINs are salted and hashed with scrypt on the server and never stored in plaintext or
+                local storage.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="space-y-4 max-w-md">
+              <div className="flex items-center gap-2">
+                <Badge variant={pinEnabled ? "success" : "secondary"}>
+                  {pinEnabled ? "PIN Enabled" : "PIN Not Set"}
+                </Badge>
+                <Badge variant={hasWebAuthn ? "info" : "outline"}>
+                  {hasWebAuthn ? "Passkey Registered" : "No Passkey"}
+                </Badge>
+              </div>
+
+              <form onSubmit={handleSetupPin} className="space-y-3">
+                {pinEnabled ? (
+                  <div className="space-y-1.5">
+                    <Label>Current PIN</Label>
+                    <Input
+                      type="password"
+                      inputMode="numeric"
+                      maxLength={8}
+                      required
+                      value={currentPin}
+                      onChange={(e) => setCurrentPin(e.target.value)}
+                    />
+                  </div>
+                ) : null}
+                <div className="space-y-1.5">
+                  <Label>{pinEnabled ? "New PIN (4–8 digits)" : "Set PIN (4–8 digits)"}</Label>
+                  <Input
+                    type="password"
+                    inputMode="numeric"
+                    maxLength={8}
+                    required
+                    value={newPin}
+                    onChange={(e) => setNewPin(e.target.value)}
+                  />
+                </div>
+                <div className="flex gap-2">
+                  <Button type="submit" disabled={busy}>
+                    {pinEnabled ? "Change PIN" : "Enable PIN"}
+                  </Button>
+                  {pinEnabled ? (
+                    <Button
+                      type="button"
+                      variant="destructive"
+                      disabled={busy || !currentPin}
+                      onClick={handleDisablePin}
+                    >
+                      Disable PIN
+                    </Button>
+                  ) : null}
+                </div>
+              </form>
+
+              <div className="pt-4 border-t border-border space-y-3">
+                <div className="grid grid-cols-2 gap-3 items-center">
+                  <Label>Auto-lock after (minutes, 0 = off)</Label>
+                  <Input
+                    type="number"
+                    min={0}
+                    max={120}
+                    value={autoLockMinutes}
+                    onChange={(e) => setAutoLockMinutes(e.target.value)}
+                  />
+                </div>
+                <div className="flex items-center justify-between">
+                  <Label>Lock when returning from background</Label>
+                  <Switch checked={lockOnBg} onCheckedChange={setLockOnBg} />
+                </div>
+                <Button variant="outline" size="sm" onClick={handleSaveLockConfig}>
+                  Save Lock Behavior
+                </Button>
+              </div>
+
+              <div className="pt-4 border-t border-border space-y-2">
+                <p className="text-sm font-medium">Biometric / Passkey Unlock (WebAuthn)</p>
+                <p className="text-xs text-muted-foreground">
+                  Uses real platform WebAuthn cryptographic verification — no simulated fingerprint
+                  unlock.
+                </p>
+                <Button variant="outline" disabled={busy} onClick={handleRegisterPasskey}>
+                  <Fingerprint className="h-4 w-4" />
+                  Register Device Passkey
+                </Button>
               </div>
             </CardContent>
           </Card>

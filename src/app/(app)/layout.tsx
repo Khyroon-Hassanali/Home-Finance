@@ -27,6 +27,7 @@ export default async function AuthenticatedAppLayout({
       activeHouseholdId={ctx.household.id}
       households={ctx.households}
       baseCurrency={ctx.household.base_currency}
+      userId={ctx.user.id}
       userName={ctx.user.fullName}
       userEmail={ctx.user.email}
       userRole={ctx.membership.role}
@@ -36,6 +37,7 @@ export default async function AuthenticatedAppLayout({
         planName: ctx.subscription.plan.name,
         effectiveStatus: ctx.subscription.effectiveStatus,
         trialDaysLeft: ctx.subscription.trialDaysLeft,
+        daysLeft: ctx.subscription.daysLeft,
         isReadOnly: ctx.subscription.isReadOnly,
         isUnlimited:
           ctx.subscription.plan.code === "founder_unlimited" ||

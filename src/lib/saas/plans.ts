@@ -49,6 +49,7 @@ export interface ComputedSubscription {
   plan: SubscriptionPlan;
   effectiveStatus: SubscriptionStatus;
   trialDaysLeft: number;
+  daysLeft: number | null;
   trialProgressPct: number;
   isTrialExpired: boolean;
   isActiveAccess: boolean;
@@ -390,6 +391,7 @@ export function computeSubscriptionStatus(
       plan: effectivePlan,
       effectiveStatus: "active",
       trialDaysLeft: 0,
+      daysLeft: null,
       trialProgressPct: 0,
       isTrialExpired: false,
       isActiveAccess: true,
@@ -403,6 +405,7 @@ export function computeSubscriptionStatus(
       plan: effectivePlan,
       effectiveStatus: "trialing",
       trialDaysLeft: TRIAL_DURATION_DAYS,
+      daysLeft: TRIAL_DURATION_DAYS,
       trialProgressPct: 0,
       isTrialExpired: false,
       isActiveAccess: true,
@@ -437,11 +440,21 @@ export function computeSubscriptionStatus(
 
   const isReadOnly = effectiveStatus === "expired";
 
+  let daysLeft: number | null = null;
+  if (effectiveStatus === "trialing") {
+    daysLeft = trialDaysLeft;
+  } else if (effectiveStatus === "expired") {
+    daysLeft = 0;
+  } else if (periodEndMs != null) {
+    daysLeft = Math.max(0, Math.ceil((periodEndMs - nowMs) / (1000 * 60 * 60 * 24)));
+  }
+
   return {
     raw: sub,
     plan: effectivePlan,
     effectiveStatus,
     trialDaysLeft,
+    daysLeft,
     trialProgressPct,
     isTrialExpired,
     isActiveAccess,

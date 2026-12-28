@@ -863,4 +863,104 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
 
     expect(formatBaseEquivalent(100, "TZS", "TZS", 1)).toBeNull();
   });
+
+  it("seeds expanded fiat & crypto catalog, persists declared_cryptos with RLS, and computes daysLeft", async () => {
+    const fiatRes = await db.queryAsUser<{ code: string }>(
+      OWNER_A,
+      `SELECT code FROM public.currencies WHERE is_crypto = false AND code IN ('QAR', 'SAR', 'GHS', 'SGD') ORDER BY code`
+    );
+    expect(fiatRes.rows.map((r) => r.code)).toEqual(["GHS", "QAR", "SAR", "SGD"]);
+
+    const cryptoRes = await db.queryAsUser<{ code: string }>(
+      OWNER_A,
+      `SELECT code FROM public.currencies WHERE is_crypto = true AND code IN ('BTC', 'ETH', 'USDT', 'USDC', 'SOL') ORDER BY code`
+    );
+    expect(cryptoRes.rows.map((r) => r.code)).toEqual(["BTC", "ETH", "SOL", "USDC", "USDT"]);
+
+    const defCryptos = await db.queryAsUser<{ declared_cryptos: string[] }>(
+      OWNER_A,
+      `SELECT declared_cryptos FROM public.households WHERE id = $1`,
+      [hhA]
+    );
+    expect(defCryptos.rows[0]?.declared_cryptos).toEqual(["BTC", "ETH", "USDT"]);
+
+    await db.queryAsUser(
+      OWNER_A,
+      `UPDATE public.households SET declared_cryptos = ARRAY['BTC', 'SOL', 'USDC']::text[] WHERE id = $1`,
+      [hhA]
+    );
+    const updatedCryptos = await db.queryAsUser<{ declared_cryptos: string[] }>(
+      OWNER_A,
+      `SELECT declared_cryptos FROM public.households WHERE id = $1`,
+      [hhA]
+    );
+    expect(updatedCryptos.rows[0]?.declared_cryptos).toEqual(["BTC", "SOL", "USDC"]);
+
+    // Cross-household update blocked
+    const blocked = await db.queryAsUser<{ id: string }>(
+      OWNER_B,
+      `UPDATE public.households SET declared_cryptos = ARRAY['DOGE']::text[] WHERE id = $1 RETURNING id`,
+      [hhA]
+    );
+    expect(blocked.rows).toHaveLength(0);
+
+    // daysLeft checks on computeSubscriptionStatus
+    const now = Date.parse("2026-12-28T12:00:00Z");
+    const proPlan = DEFAULT_PLANS.find((p) => p.code === "household")!;
+
+    const trialingSub = computeSubscriptionStatus(
+      {
+        id: "t1",
+        household_id: hhA,
+        plan_code: "household",
+        status: "trialing",
+        billing_interval: "monthly",
+        billing_currency: "USD",
+        trial_starts_at: "2026-12-20T12:00:00Z",
+        trial_ends_at: "2027-01-03T12:00:00Z",
+        current_period_start: null,
+        current_period_end: null,
+        cancel_at_period_end: false,
+        provider: null,
+        provider_customer_id: null,
+        provider_subscription_id: null,
+      },
+      proPlan,
+      now
+    );
+    expect(trialingSub.daysLeft).toBe(6);
+
+    const activePaid = computeSubscriptionStatus(
+      {
+        ...trialingSub.raw!,
+        status: "active",
+        current_period_start: "2026-12-20T12:00:00Z",
+        current_period_end: "2027-01-20T12:00:00Z",
+      },
+      proPlan,
+      now
+    );
+    expect(activePaid.daysLeft).toBe(23);
+
+    const expiredSub = computeSubscriptionStatus(
+      {
+        ...trialingSub.raw!,
+        trial_ends_at: "2026-12-21T12:00:00Z",
+      },
+      proPlan,
+      now
+    );
+    expect(expiredSub.daysLeft).toBe(0);
+
+    const unlimitedSub = computeSubscriptionStatus(
+      {
+        ...trialingSub.raw!,
+        plan_code: "founder_unlimited",
+        status: "active",
+      },
+      null,
+      now
+    );
+    expect(unlimitedSub.daysLeft).toBeNull();
+  });
 });

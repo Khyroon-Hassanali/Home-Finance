@@ -70,6 +70,8 @@ export interface AccountListItem {
 interface AccountsClientProps {
   householdId: string;
   baseCurrency: string;
+  declaredCurrencies?: string[];
+  declaredCryptos?: string[];
   liveRatesToBase?: Record<string, number>;
   canManageAccounts: boolean;
   canRecordIncome: boolean;
@@ -90,6 +92,8 @@ const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
 export function AccountsClient({
   householdId,
   baseCurrency,
+  declaredCurrencies,
+  declaredCryptos,
   liveRatesToBase = {},
   canManageAccounts,
   canRecordIncome,
@@ -397,7 +401,18 @@ export function AccountsClient({
                   <div className="grid grid-cols-2 gap-3">
                     <div className="space-y-1.5">
                       <Label>Account type</Label>
-                      <Select value={accType} onValueChange={(v) => setAccType(v as FinancialAccountType)}>
+                      <Select
+                        value={accType}
+                        onValueChange={(v) => {
+                          const next = v as FinancialAccountType;
+                          setAccType(next);
+                          if (next === "crypto") {
+                            setAccCurrency(declaredCryptos?.[0] ?? "BTC");
+                          } else if (isCryptoCurrency(accCurrency)) {
+                            setAccCurrency(baseCurrency);
+                          }
+                        }}
+                      >
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
                           <SelectItem value="bank">Bank Account</SelectItem>
@@ -409,15 +424,24 @@ export function AccountsClient({
                       </Select>
                     </div>
                     <div className="space-y-1.5">
-                      <Label>Currency</Label>
+                      <Label>{accType === "crypto" ? "Crypto asset" : "Currency"}</Label>
                       <Select value={accCurrency} onValueChange={setAccCurrency}>
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          {Object.values(CURRENCIES).map((c) => (
-                            <SelectItem key={c.code} value={c.code}>
-                              {c.code} — {c.name}
-                            </SelectItem>
-                          ))}
+                          {(accType === "crypto"
+                            ? declaredCryptos && declaredCryptos.length > 0
+                              ? declaredCryptos
+                              : ["BTC", "ETH", "USDT"]
+                            : declaredCurrencies && declaredCurrencies.length > 0
+                              ? declaredCurrencies
+                              : [baseCurrency]
+                          )
+                            .map((code) => CURRENCIES[code] ?? { code, name: code, symbol: code, decimals: 2, isCrypto: accType === "crypto" })
+                            .map((c) => (
+                              <SelectItem key={c.code} value={c.code}>
+                                {c.code} — {c.name}
+                              </SelectItem>
+                            ))}
                         </SelectContent>
                       </Select>
                     </div>

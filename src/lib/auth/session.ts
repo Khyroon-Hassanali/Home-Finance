@@ -41,6 +41,7 @@ export interface AuthenticatedHouseholdContext {
   households: HouseholdSummary[];
   enabledModules: HouseholdModules;
   declaredCurrencies: string[];
+  declaredCryptos: string[];
   subscription: ComputedSubscription;
   isFounder: boolean;
   userSettings: UserAppearanceSettings;
@@ -159,6 +160,10 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
   const declaredCurrencies = Array.from(
     new Set([household.base_currency.toUpperCase(), ...rawDeclared])
   );
+  const rawCryptos = Array.isArray(household.declared_cryptos)
+    ? household.declared_cryptos.map((c) => String(c).toUpperCase())
+    : ["BTC", "ETH", "USDT"];
+  const declaredCryptos = Array.from(new Set(rawCryptos));
 
   return {
     user: {
@@ -183,6 +188,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     households,
     enabledModules: normalizeHouseholdModules(household.enabled_modules),
     declaredCurrencies,
+    declaredCryptos,
     subscription,
     isFounder,
     userSettings,
