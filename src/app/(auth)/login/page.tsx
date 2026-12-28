@@ -68,7 +68,7 @@ function LoginForm() {
   }
 
   return (
-    <Card className="shadow-md">
+    <Card className="shadow-md max-w-md mx-auto">
       <CardHeader className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
@@ -81,7 +81,8 @@ function LoginForm() {
         </div>
         <CardTitle className="text-xl">Sign in to HearthLedger</CardTitle>
         <CardDescription>
-          Sign in with Gmail, Outlook, or email. New accounts automatically start a 14-day free trial.
+          Sign in with your email and password, or continue with Google or Microsoft. New accounts
+          automatically start a 14-day free trial.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -116,24 +117,6 @@ function LoginForm() {
             </AlertDescription>
           </Alert>
         ) : null}
-
-        <OAuthButtons
-          mode="login"
-          nextPath={nextPath}
-          onError={(msg) => {
-            setSuggestSignupEmail(null);
-            setServerError(msg);
-          }}
-        />
-
-        <div className="relative py-1">
-          <div className="absolute inset-0 flex items-center">
-            <span className="w-full border-t border-border" />
-          </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-card px-2 text-muted-foreground">or sign in with email</span>
-          </div>
-        </div>
 
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
@@ -174,6 +157,24 @@ function LoginForm() {
           </Button>
         </form>
 
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center">
+            <span className="w-full border-t border-border" />
+          </div>
+          <div className="relative flex justify-center text-xs uppercase">
+            <span className="bg-card px-2 text-muted-foreground">or continue with</span>
+          </div>
+        </div>
+
+        <OAuthButtons
+          mode="login"
+          nextPath={nextPath}
+          onError={(msg) => {
+            setSuggestSignupEmail(null);
+            setServerError(msg);
+          }}
+        />
+
         <p className="text-center text-sm text-muted-foreground">
           New household?{" "}
           <Link href="/register" className="font-medium text-primary hover:underline">
@@ -189,7 +190,7 @@ export default function LoginPage() {
   return (
     <Suspense
       fallback={
-        <Card className="shadow-md">
+        <Card className="shadow-md max-w-md mx-auto">
           <CardContent className="p-8 text-center text-sm text-muted-foreground">
             Loading sign-in...
           </CardContent>

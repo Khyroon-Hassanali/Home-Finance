@@ -65,7 +65,7 @@ const DIFFERENTIATORS = [
 const FAQS = [
   {
     q: "How does the 14-day free trial work?",
-    a: "Sign up with Google (Gmail), Microsoft (Outlook), or email. Creating your household automatically unlocks Household Pro free for 14 days — no credit card required.",
+    a: "Sign up with email, Google, or Microsoft. During setup, check the modules you want — cash envelopes, category budgets, or both — and unlock Household Pro free for 14 days with no credit card required.",
   },
   {
     q: "Can other households see my financial records?",
@@ -126,19 +126,19 @@ export function LandingPage({ plans }: LandingPageProps) {
           <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-24 text-center space-y-8">
             <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-accent/60 px-4 py-1.5 text-xs font-medium text-accent-foreground">
               <Sparkles className="h-3.5 w-3.5 text-primary" />
-              14-Day Free Trial · Sign in with Gmail, Outlook, or Email
+              14-Day Free Trial · Envelopes, Budgets, or Both
             </div>
 
             <div className="space-y-4 max-w-4xl mx-auto">
               <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-foreground leading-[1.1]">
-                Household budgeting built for{" "}
-                <span className="text-primary">real cash, shared trust,</span>{" "}
+                Household finance built around{" "}
+                <span className="text-primary">your style, shared trust,</span>{" "}
                 and multi-currency life.
               </h1>
               <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto">
-                Go beyond basic expense trackers. Track physical cash envelopes, cash custody
-                missions, wrong-envelope reimbursements, dual-approval savings, and FX accounts
-                inside a completely private household workspace.
+                Choose only the modules you need during setup — physical cash envelopes, digital
+                category budgets, cash custody missions, wrong-envelope reimbursements,
+                dual-approval savings, and multi-currency tracking.
               </p>
             </div>
 

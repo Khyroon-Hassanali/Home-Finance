@@ -33,6 +33,14 @@ import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
+import { Checkbox } from "@/components/ui/checkbox";
+import {
+  DEFAULT_HOUSEHOLD_MODULES,
+  HOUSEHOLD_MODULE_OPTIONS,
+  MODULE_PRESETS,
+  type HouseholdModuleKey,
+  type HouseholdModules,
+} from "@/lib/household/modules";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Select,
@@ -74,6 +82,7 @@ interface SettingsClientProps {
     expected_salary_day: number;
     shared_savings_approvals: number;
     daily_reconciliation_time: string;
+    enabled_modules?: HouseholdModules;
   };
   currentUserId: string;
   canManageHousehold: boolean;
@@ -127,6 +136,9 @@ export function SettingsClient({
   const [startDay, setStartDay] = useState(String(household.budget_start_day));
   const [salaryDay, setSalaryDay] = useState(String(household.expected_salary_day));
   const [reconTime, setReconTime] = useState(household.daily_reconciliation_time);
+  const [modules, setModules] = useState<HouseholdModules>(
+    household.enabled_modules ?? { ...DEFAULT_HOUSEHOLD_MODULES }
+  );
 
   // Invite form
   const [invEmail, setInvEmail] = useState("");
@@ -157,6 +169,10 @@ export function SettingsClient({
     e.preventDefault();
     setBusy(true);
     try {
+      if (!Object.values(modules).some(Boolean)) {
+        toast.error("Keep at least one module enabled.");
+        return;
+      }
       const { error } = await createClient()
         .from("households")
         .update({
@@ -165,6 +181,7 @@ export function SettingsClient({
           budget_start_day: Number(startDay),
           expected_salary_day: Number(salaryDay),
           daily_reconciliation_time: reconTime,
+          enabled_modules: modules,
           updated_at: new Date().toISOString(),
         })
         .eq("id", household.id);
@@ -363,6 +380,63 @@ export function SettingsClient({
                   <div className="space-y-1.5">
                     <Label>Expected salary day (1–31)</Label>
                     <Input type="number" min={1} max={31} value={salaryDay} onChange={(e) => setSalaryDay(e.target.value)} disabled={!canManageHousehold} />
+                  </div>
+                </div>
+
+                <div className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
+                  <div>
+                    <Label className="text-sm font-semibold">Workspace Modules</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Check any combination of budgeting and tracking modules for this household.
+                    </p>
+                  </div>
+                  {canManageHousehold ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {MODULE_PRESETS.map((preset) => (
+                        <Button
+                          key={preset.id}
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 px-2.5 text-[11px]"
+                          onClick={() => setModules({ ...preset.modules })}
+                        >
+                          {preset.label}
+                        </Button>
+                      ))}
+                    </div>
+                  ) : null}
+                  <div className="grid grid-cols-1 gap-2">
+                    {HOUSEHOLD_MODULE_OPTIONS.map((opt) => {
+                      const checked = modules[opt.key];
+                      const checkboxId = `settings-mod-${opt.key}`;
+                      return (
+                        <label
+                          key={opt.key}
+                          htmlFor={checkboxId}
+                          className={`flex items-start gap-3 rounded-lg border p-3 transition-colors ${
+                            canManageHousehold ? "cursor-pointer" : "opacity-75"
+                          } ${checked ? "border-primary/50 bg-accent/40" : "border-border bg-card"}`}
+                        >
+                          <Checkbox
+                            id={checkboxId}
+                            checked={checked}
+                            disabled={!canManageHousehold}
+                            onCheckedChange={(val) =>
+                              setModules((prev) => ({
+                                ...prev,
+                                [opt.key as HouseholdModuleKey]: val === true,
+                              }))
+                            }
+                            className="mt-0.5"
+                          />
+                          <div className="space-y-0.5 leading-tight">
+                            <p className="text-sm font-medium">{opt.label}</p>
+                            <p className="text-xs text-muted-foreground">{opt.description}</p>
+                          </div>
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
                 {canManageHousehold ? (

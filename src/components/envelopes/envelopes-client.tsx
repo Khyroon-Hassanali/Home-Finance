@@ -57,6 +57,10 @@ import type {
   PaymentInterval,
   RolloverRule,
 } from "@/lib/finance/types";
+import {
+  DEFAULT_HOUSEHOLD_MODULES,
+  type HouseholdModules,
+} from "@/lib/household/modules";
 import { formatShortDate } from "@/lib/utils";
 
 export interface EnvelopeListItem {
@@ -110,6 +114,7 @@ interface EnvelopesClientProps {
   canAllocateBudget: boolean;
   canClosePeriod: boolean;
   canTransfer: boolean;
+  enabledModules?: HouseholdModules;
   activePeriod: ActiveBudgetPeriod | null;
   cashPools: CashPoolItem[];
   envelopes: EnvelopeListItem[];
@@ -128,6 +133,7 @@ export function EnvelopesClient({
   canAllocateBudget,
   canClosePeriod,
   canTransfer,
+  enabledModules = DEFAULT_HOUSEHOLD_MODULES,
   activePeriod,
   cashPools,
   envelopes,
@@ -361,15 +367,24 @@ export function EnvelopesClient({
       ? envelopes
       : envelopes.filter((e) => e.envelope_type === filterType);
 
+  const pageTitle =
+    enabledModules.envelopes && enabledModules.budgets
+      ? "Envelopes, Budgets & Cash Pool"
+      : enabledModules.budgets && !enabledModules.envelopes
+        ? "Budgets & Scheduled Funds"
+        : "Envelopes & Monthly Cash Pool";
+  const pageSubtitle =
+    enabledModules.budgets && !enabledModules.envelopes
+      ? "Set category spending limits, track upcoming scheduled payments, and manage monthly period rollovers."
+      : "Allocate physical cash from the Monthly Cash Pool, monitor scheduled sinking funds, and manage period rollovers.";
+
   return (
     <div className="space-y-6">
       {/* Header */}
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Envelopes &amp; Cash Pool</h1>
-          <p className="text-sm text-muted-foreground">
-            Allocate physical cash from the Monthly Cash Pool, monitor scheduled sinking funds, and manage period rollovers.
-          </p>
+          <h1 className="text-2xl font-bold tracking-tight">{pageTitle}</h1>
+          <p className="text-sm text-muted-foreground">{pageSubtitle}</p>
         </div>
         <div className="flex flex-wrap gap-2">
           {canTransfer && envelopes.length >= 2 ? (

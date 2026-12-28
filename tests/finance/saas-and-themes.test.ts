@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/pglite-db";
 import { computeSubscriptionStatus, DEFAULT_PLANS } from "@/lib/saas/plans";
+import { getBudgetSectionLabel, normalizeHouseholdModules } from "@/lib/household/modules";
 
 const OWNER_A = "10000000-0000-4000-8000-0000000000a1";
 const OWNER_B = "10000000-0000-4000-8000-0000000000b1";
@@ -39,7 +40,7 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     );
     expect(res.rows.map((r) => r.code)).toEqual(["personal", "household", "family_plus"]);
     expect(res.rows[0]?.max_members).toBe(1);
-    expect(res.rows[1]?.max_members).toBe(5);
+    expect(res.rows[1]?.max_members).toBe(6);
     expect(res.rows[2]?.max_members).toBe(15);
   });
 
@@ -451,5 +452,57 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     expect(upgradedSub.rows[0]?.status).toBe("active");
     expect(upgradedSub.rows[0]?.billing_interval).toBe("annual");
     expect(upgradedSub.rows[0]?.has_end_date).toBe(true);
+  });
+
+  it("supports customizable checkbox household modules with RLS isolation", async () => {
+    const defRes = await db.queryAsUser<{ enabled_modules: Record<string, boolean> }>(
+      OWNER_A,
+      `SELECT enabled_modules FROM public.households WHERE id = $1`,
+      [hhA]
+    );
+    expect(defRes.rows[0]?.enabled_modules.envelopes).toBe(true);
+    expect(defRes.rows[0]?.enabled_modules.budgets).toBe(true);
+
+    // Owner updates to digital budgets only
+    const customMods = {
+      envelopes: false,
+      budgets: true,
+      cash_custody: false,
+      savings_approvals: true,
+      money_requests: false,
+      multi_currency: true,
+      daily_reconciliation: false,
+    };
+    await db.queryAsUser(
+      OWNER_A,
+      `UPDATE public.households SET enabled_modules = $1::jsonb WHERE id = $2`,
+      [JSON.stringify(customMods), hhA]
+    );
+
+    const updatedRes = await db.queryAsUser<{ enabled_modules: Record<string, boolean> }>(
+      OWNER_A,
+      `SELECT enabled_modules FROM public.households WHERE id = $1`,
+      [hhA]
+    );
+    expect(updatedRes.rows[0]?.enabled_modules).toEqual(customMods);
+
+    // Cross-household update blocked (0 rows affected)
+    const leakRes = await db.queryAsUser<{ id: string }>(
+      OWNER_B,
+      `UPDATE public.households SET enabled_modules = '{}'::jsonb WHERE id = $1 RETURNING id`,
+      [hhA]
+    );
+    expect(leakRes.rows).toHaveLength(0);
+
+    // Unit helpers
+    expect(getBudgetSectionLabel(normalizeHouseholdModules({ envelopes: true, budgets: true }))).toBe(
+      "Envelopes & Budgets"
+    );
+    expect(getBudgetSectionLabel(normalizeHouseholdModules({ envelopes: true, budgets: false }))).toBe(
+      "Envelopes"
+    );
+    expect(getBudgetSectionLabel(normalizeHouseholdModules({ envelopes: false, budgets: true }))).toBe(
+      "Budgets"
+    );
   });
 });

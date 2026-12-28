@@ -343,50 +343,63 @@ export default async function DashboardPage() {
           </CardContent>
         </Card>
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5">
-              <Coins className="h-4 w-4 text-info" />
-              Monthly Cash Pool
-            </CardDescription>
-            <CardTitle className="text-2xl font-bold tabular-nums">
-              {formatMoney(poolSummary.baseTotal, baseCcy)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
-            Available for envelope allocation
-          </CardContent>
-        </Card>
+        {ctx.enabledModules.envelopes ? (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription className="flex items-center gap-1.5">
+                <Coins className="h-4 w-4 text-info" />
+                Monthly Cash Pool
+              </CardDescription>
+              <CardTitle className="text-2xl font-bold tabular-nums">
+                {formatMoney(poolSummary.baseTotal, baseCcy)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              Available for envelope allocation
+            </CardContent>
+          </Card>
+        ) : null}
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5">
-              <Wallet className="h-4 w-4 text-success" />
-              Total Envelopes
-            </CardDescription>
-            <CardTitle className="text-2xl font-bold tabular-nums">
-              {formatMoney(envelopeSummary.baseTotal, baseCcy)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
-            {envelopes.length} active · Custody held: {formatMoney(custodySummary.baseTotal, baseCcy)}
-          </CardContent>
-        </Card>
+        {ctx.enabledModules.envelopes || ctx.enabledModules.budgets ? (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription className="flex items-center gap-1.5">
+                <Wallet className="h-4 w-4 text-success" />
+                {ctx.enabledModules.envelopes && ctx.enabledModules.budgets
+                  ? "Envelopes & Budgets"
+                  : ctx.enabledModules.envelopes
+                    ? "Total Envelopes"
+                    : "Total Budgets"}
+              </CardDescription>
+              <CardTitle className="text-2xl font-bold tabular-nums">
+                {formatMoney(envelopeSummary.baseTotal, baseCcy)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              {envelopes.length} active
+              {ctx.enabledModules.cash_custody
+                ? ` · Custody held: ${formatMoney(custodySummary.baseTotal, baseCcy)}`
+                : ""}
+            </CardContent>
+          </Card>
+        ) : null}
 
-        <Card>
-          <CardHeader className="pb-2">
-            <CardDescription className="flex items-center gap-1.5">
-              <PiggyBank className="h-4 w-4 text-warning" />
-              Total Savings
-            </CardDescription>
-            <CardTitle className="text-2xl font-bold tabular-nums">
-              {formatMoney(savingsSummary.baseTotal, baseCcy)}
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="text-xs text-muted-foreground">
-            Spent 7d: {formatMoney(weeklySpend, baseCcy)} · Month: {formatMoney(monthlySpend, baseCcy)}
-          </CardContent>
-        </Card>
+        {ctx.enabledModules.savings_approvals ? (
+          <Card>
+            <CardHeader className="pb-2">
+              <CardDescription className="flex items-center gap-1.5">
+                <PiggyBank className="h-4 w-4 text-warning" />
+                Total Savings
+              </CardDescription>
+              <CardTitle className="text-2xl font-bold tabular-nums">
+                {formatMoney(savingsSummary.baseTotal, baseCcy)}
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="text-xs text-muted-foreground">
+              Spent 7d: {formatMoney(weeklySpend, baseCcy)} · Month: {formatMoney(monthlySpend, baseCcy)}
+            </CardContent>
+          </Card>
+        ) : null}
       </div>
 
       {Object.keys(cryptoSummary.cryptoByCurrency).length > 0 ? (

@@ -8,6 +8,7 @@ import { z } from "zod";
 import { AlertCircle, Home, Loader2, Sparkles, TicketCheck } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
@@ -16,6 +17,13 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
+import {
+  DEFAULT_HOUSEHOLD_MODULES,
+  HOUSEHOLD_MODULE_OPTIONS,
+  MODULE_PRESETS,
+  type HouseholdModuleKey,
+  type HouseholdModules,
+} from "@/lib/household/modules";
 
 const schema = z.object({
   name: z.string().trim().min(2, "Enter your household name"),
@@ -33,6 +41,7 @@ function OnboardingForm() {
   const [error, setError] = useState<string | null>(null);
   const [inviteToken, setInviteToken] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [modules, setModules] = useState<HouseholdModules>({ ...DEFAULT_HOUSEHOLD_MODULES });
 
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -44,8 +53,17 @@ function OnboardingForm() {
     },
   });
 
+  function toggleModule(key: HouseholdModuleKey, checked: boolean) {
+    setModules((prev) => ({ ...prev, [key]: checked }));
+  }
+
   async function onSubmit(values: Values) {
     setError(null);
+    if (!Object.values(modules).some(Boolean)) {
+      setError("Select at least one module option to continue.");
+      return;
+    }
+
     try {
       const supabase = createClient();
       const engine = new FinancialEngine(supabase);
@@ -54,6 +72,7 @@ function OnboardingForm() {
         baseCurrency: values.baseCurrency,
         budgetStartDay: values.budgetStartDay,
         expectedSalaryDay: values.expectedSalaryDay,
+        enabledModules: modules,
       });
       await fetch("/api/household/switch", {
         method: "POST",
@@ -92,7 +111,7 @@ function OnboardingForm() {
         </div>
         <CardTitle className="text-xl">Set up your household</CardTitle>
         <CardDescription>
-          Create a new isolated household workspace or join an existing household using an invite code.
+          Create a tailored workspace by selecting the modules you want, or join an existing household with an invite code.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -102,7 +121,7 @@ function OnboardingForm() {
             {welcomeTrial ? "Welcome! Your 14-Day Free Trial is Ready" : "14-Day Household Pro Trial Included"}
           </AlertTitle>
           <AlertDescription className="text-xs text-muted-foreground">
-            Creating a household immediately unlocks all Pro features free for 14 days — no credit card required.
+            Creating a household unlocks all selected features free for 14 days — no credit card required.
           </AlertDescription>
         </Alert>
 
@@ -120,7 +139,7 @@ function OnboardingForm() {
           </TabsList>
 
           <TabsContent value="create">
-            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+            <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-5 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="name">Household name</Label>
                 <Input id="name" placeholder="The Juma Household" {...form.register("name")} />
@@ -129,26 +148,26 @@ function OnboardingForm() {
                 ) : null}
               </div>
 
-              <div className="space-y-1.5">
-                <Label>Base currency</Label>
-                <Select
-                  value={form.watch("baseCurrency")}
-                  onValueChange={(val) => form.setValue("baseCurrency", val)}
-                >
-                  <SelectTrigger>
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {FIAT_CURRENCY_CODES.map((code) => (
-                      <SelectItem key={code} value={code}>
-                        {code} — {CURRENCIES[code]?.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="space-y-1.5 sm:col-span-1">
+                  <Label>Base currency</Label>
+                  <Select
+                    value={form.watch("baseCurrency")}
+                    onValueChange={(val) => form.setValue("baseCurrency", val)}
+                  >
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {FIAT_CURRENCY_CODES.map((code) => (
+                        <SelectItem key={code} value={code}>
+                          {code} — {CURRENCIES[code]?.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
 
-              <div className="grid grid-cols-2 gap-3">
                 <div className="space-y-1.5">
                   <Label htmlFor="budgetStartDay">Budget start day</Label>
                   <Input
@@ -159,6 +178,7 @@ function OnboardingForm() {
                     {...form.register("budgetStartDay")}
                   />
                 </div>
+
                 <div className="space-y-1.5">
                   <Label htmlFor="expectedSalaryDay">Expected salary day</Label>
                   <Input
@@ -171,6 +191,62 @@ function OnboardingForm() {
                 </div>
               </div>
 
+              {/* Modular Feature Checkboxes */}
+              <div className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <Label className="text-sm font-semibold">Choose the modules you want to use</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Check any combination — e.g. envelopes, budgets, or both. You can change these later in Settings.
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap gap-1.5">
+                  {MODULE_PRESETS.map((preset) => (
+                    <Button
+                      key={preset.id}
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="h-7 px-2.5 text-[11px]"
+                      onClick={() => setModules({ ...preset.modules })}
+                    >
+                      {preset.label}
+                    </Button>
+                  ))}
+                </div>
+
+                <div className="grid grid-cols-1 gap-2">
+                  {HOUSEHOLD_MODULE_OPTIONS.map((opt) => {
+                    const checked = modules[opt.key];
+                    const checkboxId = `onboard-mod-${opt.key}`;
+                    return (
+                      <label
+                        key={opt.key}
+                        htmlFor={checkboxId}
+                        className={`flex items-start gap-3 rounded-lg border p-3 transition-colors cursor-pointer ${
+                          checked
+                            ? "border-primary/50 bg-accent/40"
+                            : "border-border bg-card hover:bg-secondary/40"
+                        }`}
+                      >
+                        <Checkbox
+                          id={checkboxId}
+                          checked={checked}
+                          onCheckedChange={(val) => toggleModule(opt.key, val === true)}
+                          className="mt-0.5"
+                        />
+                        <div className="space-y-0.5 leading-tight">
+                          <p className="text-sm font-medium text-foreground">{opt.label}</p>
+                          <p className="text-xs text-muted-foreground">{opt.description}</p>
+                        </div>
+                      </label>
+                    );
+                  })}
+                </div>
+              </div>
+
               <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
                 {form.formState.isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 Create household &amp; start 14-day trial
@@ -179,7 +255,7 @@ function OnboardingForm() {
           </TabsContent>
 
           <TabsContent value="join">
-            <form onSubmit={handleAcceptInvite} className="space-y-4">
+            <form onSubmit={handleAcceptInvite} className="space-y-4 pt-2">
               <div className="space-y-1.5">
                 <Label htmlFor="inviteToken">Invitation token</Label>
                 <Input

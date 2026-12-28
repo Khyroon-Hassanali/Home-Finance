@@ -44,7 +44,7 @@ export default function ResetPasswordPage() {
   }
 
   return (
-    <Card className="shadow-md">
+    <Card className="shadow-md max-w-md mx-auto">
       <CardHeader className="space-y-2">
         <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
           <KeyRound className="h-5 w-5" />

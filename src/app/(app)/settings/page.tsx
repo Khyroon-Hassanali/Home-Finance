@@ -14,7 +14,7 @@ export default async function SettingsPage() {
   const [hhRes, membersRes, invRes, userSettingsRes] = await Promise.all([
     supabase
       .from("households")
-      .select("id, name, base_currency, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time")
+      .select("id, name, base_currency, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules")
       .eq("id", hid)
       .single(),
     supabase
@@ -58,6 +58,7 @@ export default async function SettingsPage() {
         expected_salary_day: Number(hhRes.data?.expected_salary_day ?? 25),
         shared_savings_approvals: Number(hhRes.data?.shared_savings_approvals ?? 2),
         daily_reconciliation_time: (hhRes.data?.daily_reconciliation_time as string) ?? "20:00",
+        enabled_modules: ctx.enabledModules,
       }}
       currentUserId={ctx.user.id}
       canManageHousehold={canPerform(ctx.membership, "manage_household")}

@@ -135,6 +135,7 @@ export default async function EnvelopesPage() {
       canAllocateBudget={canPerform(ctx.membership, "allocate_budget")}
       canClosePeriod={canPerform(ctx.membership, "close_budget_period")}
       canTransfer={canPerform(ctx.membership, "transfer_funds")}
+      enabledModules={ctx.enabledModules}
       activePeriod={activePeriod}
       cashPools={cashPools}
       envelopes={envelopes}

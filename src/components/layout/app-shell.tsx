@@ -43,6 +43,11 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { ROLE_LABELS, type HouseholdRole } from "@/lib/auth/permissions";
 import type { HouseholdSummary, UserAppearanceSettings } from "@/lib/auth/session";
+import {
+  DEFAULT_HOUSEHOLD_MODULES,
+  getBudgetSectionLabel,
+  type HouseholdModules,
+} from "@/lib/household/modules";
 import type { SubscriptionStatus } from "@/lib/saas/plans";
 import { toast } from "sonner";
 
@@ -56,6 +61,7 @@ interface AppShellProps {
   userEmail: string;
   userRole: HouseholdRole;
   unreadNotifications?: number;
+  enabledModules?: HouseholdModules;
   subscription?: {
     planName: string;
     effectiveStatus: SubscriptionStatus;
@@ -99,6 +105,7 @@ export function AppShell({
   userEmail,
   userRole,
   unreadNotifications = 0,
+  enabledModules = DEFAULT_HOUSEHOLD_MODULES,
   subscription,
   userSettings,
 }: AppShellProps) {
@@ -145,6 +152,29 @@ export function AppShell({
       setSwitching(false);
     }
   }
+
+  const visibleNavItems = NAV_ITEMS.filter((item) => {
+    if (item.href === "/envelopes") return enabledModules.envelopes || enabledModules.budgets;
+    if (item.href === "/custody") return enabledModules.cash_custody || enabledModules.daily_reconciliation;
+    if (item.href === "/savings") return enabledModules.savings_approvals;
+    if (item.href === "/requests") return enabledModules.money_requests;
+    return true;
+  }).map((item) =>
+    item.href === "/envelopes"
+      ? { ...item, label: getBudgetSectionLabel(enabledModules) }
+      : item
+  );
+
+  const visibleMobileNav = MOBILE_NAV.filter((item) => {
+    if (item.href === "/envelopes") return enabledModules.envelopes || enabledModules.budgets;
+    if (item.href === "/custody") return enabledModules.cash_custody || enabledModules.daily_reconciliation;
+    if (item.href === "/savings") return enabledModules.savings_approvals;
+    return true;
+  }).map((item) =>
+    item.href === "/envelopes"
+      ? { ...item, label: enabledModules.envelopes && !enabledModules.budgets ? "Envelopes" : "Budgets" }
+      : item
+  );
 
   const showTrialBanner =
     subscription &&
@@ -214,7 +244,7 @@ export function AppShell({
         </div>
 
         <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-          {NAV_ITEMS.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
@@ -391,7 +421,7 @@ export function AppShell({
 
       {/* Mobile Bottom Navigation */}
       <nav className="fixed bottom-0 inset-x-0 z-40 flex h-16 items-center justify-around border-t border-border bg-card/95 backdrop-blur lg:hidden px-1">
-        {MOBILE_NAV.map((item) => {
+        {visibleMobileNav.map((item) => {
           const Icon = item.icon;
           const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
           return (

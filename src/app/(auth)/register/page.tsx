@@ -25,9 +25,9 @@ const registerSchema = z.object({
 type RegisterValues = z.infer<typeof registerSchema>;
 
 const PLAN_LABELS: Record<string, string> = {
-  personal: "Solo Budget",
+  personal: "Starter",
   household: "Household Pro",
-  family_plus: "Family & Diaspora Plus",
+  family_plus: "Family & Global Plus",
 };
 
 function RegisterForm() {
@@ -75,12 +75,14 @@ function RegisterForm() {
       router.push("/onboarding?welcome=trial");
       router.refresh();
     } else {
-      setVerifyMessage("Account created! Check your email to verify your address and activate your 14-day free trial.");
+      setVerifyMessage(
+        "Account created! Check your email to verify your address and activate your 14-day free trial."
+      );
     }
   }
 
   return (
-    <Card className="shadow-md">
+    <Card className="shadow-md max-w-md mx-auto">
       <CardHeader className="space-y-2">
         <div className="flex items-center justify-between gap-2">
           <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
@@ -92,15 +94,17 @@ function RegisterForm() {
         </div>
         <CardTitle className="text-xl">Create your account</CardTitle>
         <CardDescription>
-          Launch a private, isolated household workspace with a full 14-day free trial.
+          Launch a private, customizable household workspace with a full 14-day free trial.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
         <Alert className="border-primary/25 bg-accent/50 text-foreground">
           <Sparkles className="h-4 w-4 text-primary" />
-          <AlertTitle className="text-sm font-semibold">14-Day Free Trial — No Credit Card Required</AlertTitle>
+          <AlertTitle className="text-sm font-semibold">
+            14-Day Free Trial — No Credit Card Required
+          </AlertTitle>
           <AlertDescription className="text-xs text-muted-foreground">
-            Try envelopes, cash custody missions, dual-approval savings, and multi-currency reports free for 14 days.
+            Choose cash envelopes, category budgets, or both during setup and try all features free for 14 days.
           </AlertDescription>
         </Alert>
 
@@ -117,21 +121,6 @@ function RegisterForm() {
             <AlertDescription>{verifyMessage}</AlertDescription>
           </Alert>
         ) : null}
-
-        <OAuthButtons
-          mode="register"
-          nextPath="/onboarding?welcome=trial"
-          onError={(msg) => setServerError(msg)}
-        />
-
-        <div className="relative py-1">
-          <div className="absolute inset-0 flex items-center">
-            <span className="w-full border-t border-border" />
-          </div>
-          <div className="relative flex justify-center text-xs uppercase">
-            <span className="bg-card px-2 text-muted-foreground">or register with email</span>
-          </div>
-        </div>
 
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
@@ -164,6 +153,21 @@ function RegisterForm() {
           </Button>
         </form>
 
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center">
+            <span className="w-full border-t border-border" />
+          </div>
+          <div className="relative flex justify-center text-xs uppercase">
+            <span className="bg-card px-2 text-muted-foreground">or sign up with</span>
+          </div>
+        </div>
+
+        <OAuthButtons
+          mode="register"
+          nextPath="/onboarding?welcome=trial"
+          onError={(msg) => setServerError(msg)}
+        />
+
         <p className="text-center text-xs text-muted-foreground">
           By creating an account, you agree to our{" "}
           <Link href="/terms" className="underline hover:text-foreground">Terms</Link> and{" "}
@@ -185,7 +189,7 @@ export default function RegisterPage() {
   return (
     <Suspense
       fallback={
-        <Card className="shadow-md">
+        <Card className="shadow-md max-w-md mx-auto">
           <CardContent className="p-8 text-center text-sm text-muted-foreground">
             Loading registration...
           </CardContent>

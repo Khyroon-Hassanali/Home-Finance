@@ -1,4 +1,5 @@
 import type { HouseholdRole } from "@/lib/auth/permissions";
+import type { HouseholdModules } from "@/lib/household/modules";
 
 export type FinancialAccountType =
   | "bank"
@@ -96,6 +97,7 @@ export interface Household {
   budget_start_day: number;
   expected_salary_day: number;
   shared_savings_approvals: number;
+  enabled_modules?: HouseholdModules;
   created_by: string;
   created_at: string;
 }

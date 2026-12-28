@@ -64,7 +64,7 @@ export function OAuthButtons({ nextPath = "/dashboard", mode = "login", onError 
     }
 
     setBusyProvider(provider);
-    const label = provider === "google" ? "Google (Gmail)" : "Microsoft (Outlook)";
+    const label = provider === "google" ? "Google" : "Microsoft";
     try {
       const supabase = createClient();
       const safeNext = nextPath.startsWith("/") ? nextPath : "/dashboard";
@@ -106,7 +106,7 @@ export function OAuthButtons({ nextPath = "/dashboard", mode = "login", onError 
         onClick={() => handleOAuth("google")}
       >
         {busyProvider === "google" ? <Loader2 className="h-4 w-4 animate-spin" /> : <GoogleIcon />}
-        {mode === "register" ? "Sign up with Google (Gmail)" : "Continue with Google (Gmail)"}
+        {mode === "register" ? "Sign up with Google" : "Sign in with Google"}
       </Button>
 
       <Button
@@ -117,7 +117,7 @@ export function OAuthButtons({ nextPath = "/dashboard", mode = "login", onError 
         onClick={() => handleOAuth("azure")}
       >
         {busyProvider === "azure" ? <Loader2 className="h-4 w-4 animate-spin" /> : <MicrosoftIcon />}
-        {mode === "register" ? "Sign up with Microsoft (Outlook)" : "Continue with Microsoft (Outlook)"}
+        {mode === "register" ? "Sign up with Microsoft" : "Sign in with Microsoft"}
       </Button>
     </div>
   );

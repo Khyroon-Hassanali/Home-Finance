@@ -20,6 +20,17 @@ export const createHouseholdSchema = z.object({
   baseCurrency: currencySchema.default("TZS"),
   budgetStartDay: z.number().int().min(1).max(28).default(1),
   expectedSalaryDay: z.number().int().min(1).max(31).default(25),
+  enabledModules: z
+    .object({
+      envelopes: z.boolean(),
+      budgets: z.boolean(),
+      cash_custody: z.boolean(),
+      savings_approvals: z.boolean(),
+      money_requests: z.boolean(),
+      multi_currency: z.boolean(),
+      daily_reconciliation: z.boolean(),
+    })
+    .optional(),
 });
 
 export const createAccountSchema = z.object({
@@ -69,7 +80,14 @@ export class FinancialEngine {
       p_expected_salary_day: data.expectedSalaryDay,
     });
     if (error) throw new Error(error.message);
-    return id as string;
+    const householdId = id as string;
+    if (data.enabledModules) {
+      await this.client
+        .from("households")
+        .update({ enabled_modules: data.enabledModules })
+        .eq("id", householdId);
+    }
+    return householdId;
   }
 
   async createFinancialAccount(input: {

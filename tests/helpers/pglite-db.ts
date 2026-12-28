@@ -13,6 +13,7 @@ const MIGRATION_FILES = [
   "0008_saas_subscriptions_and_themes.sql",
   "0009_founder_unlimited_plan.sql",
   "0010_founder_billing_ops.sql",
+  "0011_household_modules_and_plans.sql",
 ];
 
 export interface TestDb {

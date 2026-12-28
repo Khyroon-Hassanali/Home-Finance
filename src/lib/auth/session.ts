@@ -3,6 +3,10 @@ import { redirect } from "next/navigation";
 import { createServerSupabaseClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 import type { Household, HouseholdMembership } from "@/lib/finance/types";
 import {
+  normalizeHouseholdModules,
+  type HouseholdModules,
+} from "@/lib/household/modules";
+import {
   computeSubscriptionStatus,
   DEFAULT_PLANS,
   normalizePlanRow,
@@ -35,6 +39,7 @@ export interface AuthenticatedHouseholdContext {
   membership: HouseholdMembership;
   household: Household;
   households: HouseholdSummary[];
+  enabledModules: HouseholdModules;
   subscription: ComputedSubscription;
   isFounder: boolean;
   userSettings: UserAppearanceSettings;
@@ -168,6 +173,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     },
     household,
     households,
+    enabledModules: normalizeHouseholdModules(household.enabled_modules),
     subscription,
     isFounder,
     userSettings,

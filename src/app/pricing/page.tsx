@@ -54,8 +54,8 @@ export default async function PricingPage() {
             Pricing built for modern households
           </h1>
           <p className="text-muted-foreground">
-            Try Household Pro free for 14 days with zero commitment. Switch currencies between USD
-            and TZS, and save 17% on annual subscriptions.
+            Pick cash envelopes, category budgets, or both. Try Household Pro free for 14 days with
+            zero commitment — switch between USD and TZS, and save 17% on annual billing.
           </p>
         </div>
 
