@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { ExpensesClient, type OpenMissionOption } from "@/components/expenses/expenses-client";
 
 export default async function ExpensesPage({
@@ -16,7 +17,7 @@ export default async function ExpensesPage({
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [envRes, accRes, misRes, merchRes, expRes] = await Promise.all([
+  const [envRes, accRes, misRes, merchRes, expRes, ratesRes] = await Promise.all([
     supabase
       .from("envelopes")
       .select("id, name, currency, ledger_accounts(cached_balance)")
@@ -44,7 +45,14 @@ export default async function ExpensesPage({
       .eq("household_id", hid)
       .order("occurred_at", { ascending: false })
       .limit(100),
+    supabase
+      .from("exchange_rates")
+      .select("base_currency, quote_currency, rate, effective_at")
+      .eq("household_id", hid)
+      .order("effective_at", { ascending: false }),
   ]);
+
+  const liveFx = await getLiveFxRates(ctx.household.base_currency, ratesRes.data ?? []);
 
   const extractBal = (rel: unknown): string => {
     if (!rel) return "0";
@@ -76,6 +84,8 @@ export default async function ExpensesPage({
       householdId={hid}
       userId={ctx.user.id}
       baseCurrency={ctx.household.base_currency}
+      declaredCurrencies={ctx.declaredCurrencies}
+      liveRatesToBase={liveFx.ratesToBase}
       canRecordExpense={canPerform(ctx.membership, "record_expense")}
       initialMissionId={params.mission ?? null}
       envelopes={(envRes.data ?? []).map((e) => ({

@@ -7,23 +7,27 @@ const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var s=
 
 export const metadata: Metadata = {
   title: {
-    default: "HearthLedger — Household Finance",
-    template: "%s | HearthLedger",
+    default: "Vellum — Private Household Ledger",
+    template: "%s | Vellum",
   },
   description:
-    "Double-entry household budgeting, physical cash envelopes, cash custody tracking, multi-currency accounts, and dual-approval savings.",
+    "The private ledger for your home. Discreet, composed, and quietly assured.",
   manifest: "/manifest.webmanifest",
+  icons: {
+    icon: "/favicon.png",
+    apple: "/apple-icon.png",
+  },
   appleWebApp: {
     capable: true,
     statusBarStyle: "default",
-    title: "HearthLedger",
+    title: "Vellum",
   },
 };
 
 export const viewport: Viewport = {
   themeColor: [
-    { media: "(prefers-color-scheme: light)", color: "#0f766e" },
-    { media: "(prefers-color-scheme: dark)", color: "#090e17" },
+    { media: "(prefers-color-scheme: light)", color: "#FCFAF6" },
+    { media: "(prefers-color-scheme: dark)", color: "#141517" },
   ],
   width: "device-width",
   initialScale: 1,
@@ -35,7 +39,13 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" data-color-scheme="emerald" data-radius="default" data-density="comfortable" suppressHydrationWarning>
+    <html
+      lang="en"
+      data-color-scheme="vellum"
+      data-radius="default"
+      data-density="comfortable"
+      suppressHydrationWarning
+    >
       <head>
         <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
       </head>

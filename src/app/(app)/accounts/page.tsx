@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { AccountsClient, type AccountListItem } from "@/components/accounts/accounts-client";
 
 export default async function AccountsPage() {
@@ -49,10 +50,20 @@ export default async function AccountsPage() {
     };
   });
 
+  const liveFx = await getLiveFxRates(
+    ctx.household.base_currency,
+    (ratesRes.data ?? []).map((r) => ({
+      base_currency: r.base_currency as string,
+      quote_currency: r.quote_currency as string,
+      rate: String(r.rate),
+    }))
+  );
+
   return (
     <AccountsClient
       householdId={ctx.household.id}
       baseCurrency={ctx.household.base_currency}
+      liveRatesToBase={liveFx.ratesToBase}
       canManageAccounts={canPerform(ctx.membership, "manage_accounts")}
       canRecordIncome={canPerform(ctx.membership, "record_income")}
       canTransfer={canPerform(ctx.membership, "transfer_funds")}

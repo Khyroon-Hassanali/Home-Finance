@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { canPerform, type HouseholdRole } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { SettingsClient } from "@/components/settings/settings-client";
 
 export default async function SettingsPage() {
@@ -11,10 +12,10 @@ export default async function SettingsPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [hhRes, membersRes, invRes, userSettingsRes] = await Promise.all([
+  const [hhRes, membersRes, invRes, userSettingsRes, ratesRes] = await Promise.all([
     supabase
       .from("households")
-      .select("id, name, base_currency, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules")
+      .select("id, name, base_currency, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules, declared_currencies")
       .eq("id", hid)
       .single(),
     supabase
@@ -32,7 +33,17 @@ export default async function SettingsPage() {
       .select("theme, color_scheme, ui_radius, ui_density")
       .eq("user_id", ctx.user.id)
       .maybeSingle(),
+    supabase
+      .from("exchange_rates")
+      .select("base_currency, quote_currency, rate, effective_at")
+      .eq("household_id", hid)
+      .order("effective_at", { ascending: false }),
   ]);
+
+  const liveFx = await getLiveFxRates(
+    hhRes.data?.base_currency ?? ctx.household.base_currency,
+    ratesRes.data ?? []
+  );
 
   const members = (membersRes.data ?? []).map((m) => {
     const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
@@ -59,7 +70,9 @@ export default async function SettingsPage() {
         shared_savings_approvals: Number(hhRes.data?.shared_savings_approvals ?? 2),
         daily_reconciliation_time: (hhRes.data?.daily_reconciliation_time as string) ?? "20:00",
         enabled_modules: ctx.enabledModules,
+        declared_currencies: ctx.declaredCurrencies,
       }}
+      liveRatesToBase={liveFx.ratesToBase}
       currentUserId={ctx.user.id}
       canManageHousehold={canPerform(ctx.membership, "manage_household")}
       canManageMembers={canPerform(ctx.membership, "manage_members")}
@@ -74,7 +87,7 @@ export default async function SettingsPage() {
       }))}
       initialAppearance={{
         theme: (userSettingsRes.data?.theme as string | undefined) ?? "system",
-        color_scheme: (userSettingsRes.data?.color_scheme as string | undefined) ?? "emerald",
+        color_scheme: (userSettingsRes.data?.color_scheme as string | undefined) ?? "vellum",
         ui_radius: (userSettingsRes.data?.ui_radius as string | undefined) ?? "default",
         ui_density: (userSettingsRes.data?.ui_density as string | undefined) ?? "comfortable",
       }}

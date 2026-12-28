@@ -98,6 +98,7 @@ export interface Household {
   expected_salary_day: number;
   shared_savings_approvals: number;
   enabled_modules?: HouseholdModules;
+  declared_currencies?: string[];
   created_by: string;
   created_at: string;
 }

@@ -16,7 +16,7 @@ interface StoredCredential {
 function getRpConfig(request: NextRequest) {
   const origin = process.env.WEBAUTHN_ORIGIN || request.nextUrl.origin;
   const rpID = process.env.WEBAUTHN_RP_ID || request.nextUrl.hostname;
-  const rpName = process.env.WEBAUTHN_RP_NAME || "HearthLedger";
+  const rpName = process.env.WEBAUTHN_RP_NAME || "Vellum";
   return { origin, rpID, rpName };
 }
 
@@ -42,7 +42,7 @@ export async function GET(request: NextRequest) {
     rpName,
     rpID,
     userName: user.email ?? user.id,
-    userDisplayName: user.email ?? "HearthLedger Member",
+    userDisplayName: user.email ?? "Vellum Member",
     attestationType: "none",
     excludeCredentials: existing.map((c) => ({ id: c.id, transports: c.transports })),
     authenticatorSelection: {

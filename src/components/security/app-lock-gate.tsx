@@ -140,7 +140,7 @@ export function AppLockGate({
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
             <Lock className="h-6 w-6" />
           </div>
-          <CardTitle>HearthLedger Locked</CardTitle>
+          <CardTitle className="font-serif font-normal tracking-wide">Vellum Locked</CardTitle>
           <CardDescription>Verify your PIN or registered passkey to continue.</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">

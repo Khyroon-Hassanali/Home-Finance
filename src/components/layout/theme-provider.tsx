@@ -62,7 +62,7 @@ async function persistUserSettings(patch: Record<string, string>) {
 }
 
 export function ThemeCustomizationProvider({ children }: { children: React.ReactNode }) {
-  const [colorScheme, setColorSchemeState] = React.useState<ColorSchemeId>("emerald");
+  const [colorScheme, setColorSchemeState] = React.useState<ColorSchemeId>("vellum");
   const [uiRadius, setUiRadiusState] = React.useState<UiRadiusId>("default");
   const [uiDensity, setUiDensityState] = React.useState<UiDensityId>("comfortable");
 
@@ -72,7 +72,7 @@ export function ThemeCustomizationProvider({ children }: { children: React.React
       const savedRadius = window.localStorage.getItem(STORAGE_KEYS.uiRadius);
       const savedDensity = window.localStorage.getItem(STORAGE_KEYS.uiDensity);
 
-      const nextScheme = isColorScheme(savedScheme) ? savedScheme : "emerald";
+      const nextScheme = isColorScheme(savedScheme) ? savedScheme : "vellum";
       const nextRadius = isUiRadius(savedRadius) ? savedRadius : "default";
       const nextDensity = isUiDensity(savedDensity) ? savedDensity : "comfortable";
 
@@ -81,7 +81,7 @@ export function ThemeCustomizationProvider({ children }: { children: React.React
       setUiDensityState(nextDensity);
       applyDomAttributes(nextScheme, nextRadius, nextDensity);
     } catch {
-      applyDomAttributes("emerald", "default", "comfortable");
+      applyDomAttributes("vellum", "default", "comfortable");
     }
   }, []);
 

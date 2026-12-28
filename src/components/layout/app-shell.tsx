@@ -20,12 +20,13 @@ import {
   Check,
   Plus,
   LogOut,
-  ShieldCheck,
   Lock,
   Sparkles,
   AlertTriangle,
+  TrendingUp,
 } from "lucide-react";
 import { cn, getInitials } from "@/lib/utils";
+import { VellumLogo, VellumMark } from "@/components/brand/vellum-brand";
 import { ThemeToggle } from "./theme-toggle";
 import { useThemeCustomization } from "./theme-provider";
 import { PwaRegister } from "@/components/pwa/pwa-register";
@@ -75,6 +76,7 @@ interface AppShellProps {
 const NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
   { href: "/accounts", label: "Accounts", icon: Landmark },
+  { href: "/income", label: "Income", icon: TrendingUp },
   { href: "/envelopes", label: "Envelopes", icon: Wallet },
   { href: "/custody", label: "Cash Custody", icon: HandCoins },
   { href: "/savings", label: "Savings", icon: PiggyBank },
@@ -199,15 +201,11 @@ export function AppShell({
                 className="flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 hover:bg-secondary/70 transition-colors text-left cursor-pointer"
                 disabled={switching}
               >
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-                  <ShieldCheck className="h-5 w-5" />
-                </div>
-                <div className="min-w-0 flex-1">
-                  <p className="text-sm font-bold tracking-tight truncate">HearthLedger</p>
-                  <p className="text-xs text-muted-foreground truncate">
-                    {householdName} · {baseCurrency}
-                  </p>
-                </div>
+                <VellumLogo
+                  compact
+                  subtitle={`${householdName} · ${baseCurrency}`}
+                  className="flex-1"
+                />
                 <ChevronsUpDown className="h-4 w-4 shrink-0 text-muted-foreground" />
               </button>
             </DropdownMenuTrigger>
@@ -306,9 +304,7 @@ export function AppShell({
       <div className="flex flex-1 flex-col lg:pl-64 min-w-0">
         <header className="sticky top-0 z-30 flex h-16 items-center justify-between border-b border-border bg-card/90 backdrop-blur px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-primary text-primary-foreground lg:hidden">
-              <ShieldCheck className="h-4 w-4" />
-            </div>
+            <VellumMark className="h-7 w-7 lg:hidden" />
             <div className="min-w-0">
               <div className="flex items-center gap-2">
                 <p className="text-sm font-semibold truncate">{householdName}</p>

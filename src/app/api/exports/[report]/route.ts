@@ -70,11 +70,11 @@ export async function GET(
     { from, to }
   );
 
-  const filenameBase = `hearthledger-${report}-${new Date().toISOString().slice(0, 10)}`;
+  const filenameBase = `vellum-${report}-${new Date().toISOString().slice(0, 10)}`;
 
   if (format === "xlsx") {
     const wb = new ExcelJS.Workbook();
-    wb.creator = "HearthLedger";
+    wb.creator = "Vellum";
     const sheet = wb.addWorksheet(result.title.slice(0, 31));
 
     const headerRow = sheet.addRow(result.columns);

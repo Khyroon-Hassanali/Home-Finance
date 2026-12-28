@@ -1,4 +1,5 @@
 export type ColorSchemeId =
+  | "vellum"
   | "emerald"
   | "ocean"
   | "indigo"
@@ -21,6 +22,14 @@ export interface ColorSchemeOption {
 }
 
 export const COLOR_SCHEMES: ColorSchemeOption[] = [
+  {
+    id: "vellum",
+    name: "Vellum Signature",
+    description: "Deep walnut, parchment cream & brushed brass",
+    lightSwatch: "#2B211A",
+    darkSwatch: "#A4854D",
+    accentSwatch: "#F3EDE2",
+  },
   {
     id: "emerald",
     name: "Emerald Ledger",

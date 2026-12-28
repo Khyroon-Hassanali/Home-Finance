@@ -51,7 +51,7 @@ import {
 } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createClient } from "@/lib/supabase/client";
-import { FIAT_CURRENCY_CODES } from "@/lib/finance/money";
+import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
 import { ROLE_LABELS, type HouseholdRole } from "@/lib/auth/permissions";
 import { formatShortDate } from "@/lib/utils";
 
@@ -83,7 +83,9 @@ interface SettingsClientProps {
     shared_savings_approvals: number;
     daily_reconciliation_time: string;
     enabled_modules?: HouseholdModules;
+    declared_currencies?: string[];
   };
+  liveRatesToBase?: Record<string, number>;
   currentUserId: string;
   canManageHousehold: boolean;
   canManageMembers: boolean;
@@ -99,6 +101,7 @@ interface SettingsClientProps {
 
 export function SettingsClient({
   household,
+  liveRatesToBase = {},
   currentUserId,
   canManageHousehold,
   canManageMembers,
@@ -139,6 +142,9 @@ export function SettingsClient({
   const [modules, setModules] = useState<HouseholdModules>(
     household.enabled_modules ?? { ...DEFAULT_HOUSEHOLD_MODULES }
   );
+  const [declaredCurrencies, setDeclaredCurrencies] = useState<string[]>(
+    household.declared_currencies ?? [household.base_currency, "USD"]
+  );
 
   // Invite form
   const [invEmail, setInvEmail] = useState("");
@@ -173,6 +179,7 @@ export function SettingsClient({
         toast.error("Keep at least one module enabled.");
         return;
       }
+      const finalCurrencies = Array.from(new Set([baseCcy, ...declaredCurrencies]));
       const { error } = await createClient()
         .from("households")
         .update({
@@ -182,6 +189,7 @@ export function SettingsClient({
           expected_salary_day: Number(salaryDay),
           daily_reconciliation_time: reconTime,
           enabled_modules: modules,
+          declared_currencies: finalCurrencies,
           updated_at: new Date().toISOString(),
         })
         .eq("id", household.id);
@@ -380,6 +388,65 @@ export function SettingsClient({
                   <div className="space-y-1.5">
                     <Label>Expected salary day (1–31)</Label>
                     <Input type="number" min={1} max={31} value={salaryDay} onChange={(e) => setSalaryDay(e.target.value)} disabled={!canManageHousehold} />
+                  </div>
+                </div>
+
+                {/* Declared Foreign Currencies */}
+                <div className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
+                  <div>
+                    <Label className="text-sm font-semibold">Declared Foreign Currencies</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Select any additional currencies your household uses for income and expenses.
+                      Live rates to {baseCcy} appear automatically underneath foreign amounts.
+                    </p>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    {FIAT_CURRENCY_CODES.map((code) => {
+                      const isBase = code === baseCcy;
+                      const checked = isBase || declaredCurrencies.includes(code);
+                      const rate = liveRatesToBase[code];
+                      const rateText =
+                        !isBase && rate && Number.isFinite(rate)
+                          ? rate >= 0.01
+                            ? `1 ${code} = ${rate.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${baseCcy}`
+                            : `1 ${baseCcy} = ${(1 / rate).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} ${code}`
+                          : null;
+                      const id = `ccy-decl-${code}`;
+                      return (
+                        <label
+                          key={code}
+                          htmlFor={id}
+                          className={`flex items-start gap-2.5 rounded-lg border p-2.5 text-xs transition-colors ${
+                            isBase || !canManageHousehold ? "opacity-80" : "cursor-pointer"
+                          } ${checked ? "border-primary/40 bg-accent/40" : "border-border bg-card"}`}
+                        >
+                          <Checkbox
+                            id={id}
+                            checked={checked}
+                            disabled={isBase || !canManageHousehold}
+                            onCheckedChange={(val) => {
+                              setDeclaredCurrencies((prev) =>
+                                val === true
+                                  ? Array.from(new Set([...prev, code]))
+                                  : prev.filter((c) => c !== code)
+                              );
+                            }}
+                            className="mt-0.5"
+                          />
+                          <div className="min-w-0 leading-tight">
+                            <p className="font-medium">
+                              {code} — {CURRENCIES[code]?.name}
+                              {isBase ? <span className="ml-1.5 text-[10px] text-primary">(Base)</span> : null}
+                            </p>
+                            {rateText ? (
+                              <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
+                                {rateText}
+                              </p>
+                            ) : null}
+                          </div>
+                        </label>
+                      );
+                    })}
                   </div>
                 </div>
 

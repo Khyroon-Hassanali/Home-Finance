@@ -79,7 +79,7 @@ function LoginForm() {
             14-day free trial
           </Badge>
         </div>
-        <CardTitle className="text-xl">Sign in to HearthLedger</CardTitle>
+        <CardTitle className="text-xl font-serif font-normal tracking-wide">Sign in to Vellum</CardTitle>
         <CardDescription>
           Sign in with your email and password, or continue with Google or Microsoft. New accounts
           automatically start a 14-day free trial.

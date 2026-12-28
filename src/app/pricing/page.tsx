@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ShieldCheck, Sparkles } from "lucide-react";
+import { Sparkles } from "lucide-react";
+import { VellumLogo } from "@/components/brand/vellum-brand";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
@@ -26,11 +27,8 @@ export default async function PricingPage() {
     <div className="min-h-screen flex flex-col bg-background">
       <header className="sticky top-0 z-30 border-b border-border/70 bg-card/85 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <Link href="/?home=1" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <span className="text-sm font-bold tracking-tight">HearthLedger</span>
+          <Link href="/?home=1" className="hover:opacity-85 transition-opacity">
+            <VellumLogo compact />
           </Link>
           <div className="flex items-center gap-2">
             <ThemeToggle />

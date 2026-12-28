@@ -2,6 +2,7 @@ import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { TimelineClient } from "@/components/timeline/timeline-client";
 
 export default async function TimelinePage() {
@@ -11,7 +12,7 @@ export default async function TimelinePage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [txRes, accRes, auditRes, membersRes] = await Promise.all([
+  const [txRes, accRes, auditRes, membersRes, ratesRes] = await Promise.all([
     supabase
       .from("ledger_transactions")
       .select("id, tx_type, status, currency, amount, exchange_rate, source_ledger_account_id, destination_ledger_account_id, initiated_by, description, occurred_at")
@@ -32,7 +33,14 @@ export default async function TimelinePage() {
       .from("household_members")
       .select("user_id, profiles(full_name, email)")
       .eq("household_id", hid),
+    supabase
+      .from("exchange_rates")
+      .select("base_currency, quote_currency, rate, effective_at")
+      .eq("household_id", hid)
+      .order("effective_at", { ascending: false }),
   ]);
+
+  const liveFx = await getLiveFxRates(ctx.household.base_currency, ratesRes.data ?? []);
 
   const accNameMap = new Map(
     (accRes.data ?? []).map((a) => [a.id as string, a.name as string])
@@ -48,6 +56,8 @@ export default async function TimelinePage() {
   return (
     <TimelineClient
       householdId={hid}
+      baseCurrency={ctx.household.base_currency}
+      liveRatesToBase={liveFx.ratesToBase}
       canReverse={canPerform(ctx.membership, "reverse_transaction")}
       memberNames={memberNames}
       transactions={(txRes.data ?? []).map((t) => ({

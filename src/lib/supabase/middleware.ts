@@ -6,10 +6,12 @@ const PUBLIC_PATHS = [
   "/register",
   "/reset-password",
   "/auth/callback",
+  "/features",
   "/pricing",
   "/terms",
   "/privacy",
   "/api/health",
+  "/api/fx/live",
   "/api/billing/webhook",
 ];
 

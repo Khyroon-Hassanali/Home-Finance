@@ -18,6 +18,15 @@ export const CURRENCIES: Record<string, CurrencyInfo> = {
   KES: { code: "KES", name: "Kenyan Shilling", symbol: "KSh", decimals: 2, isCrypto: false },
   UGX: { code: "UGX", name: "Ugandan Shilling", symbol: "USh", decimals: 0, isCrypto: false },
   ZAR: { code: "ZAR", name: "South African Rand", symbol: "R", decimals: 2, isCrypto: false },
+  AED: { code: "AED", name: "UAE Dirham", symbol: "د.إ", decimals: 2, isCrypto: false },
+  CAD: { code: "CAD", name: "Canadian Dollar", symbol: "CA$", decimals: 2, isCrypto: false },
+  AUD: { code: "AUD", name: "Australian Dollar", symbol: "A$", decimals: 2, isCrypto: false },
+  CHF: { code: "CHF", name: "Swiss Franc", symbol: "CHF", decimals: 2, isCrypto: false },
+  INR: { code: "INR", name: "Indian Rupee", symbol: "₹", decimals: 2, isCrypto: false },
+  JPY: { code: "JPY", name: "Japanese Yen", symbol: "¥", decimals: 0, isCrypto: false },
+  CNY: { code: "CNY", name: "Chinese Yuan", symbol: "¥", decimals: 2, isCrypto: false },
+  RWF: { code: "RWF", name: "Rwandan Franc", symbol: "FRw", decimals: 0, isCrypto: false },
+  NGN: { code: "NGN", name: "Nigerian Naira", symbol: "₦", decimals: 2, isCrypto: false },
   BTC: { code: "BTC", name: "Bitcoin", symbol: "₿", decimals: 8, isCrypto: true },
   ETH: { code: "ETH", name: "Ethereum", symbol: "Ξ", decimals: 6, isCrypto: true },
   USDT: { code: "USDT", name: "Tether USD", symbol: "₮", decimals: 2, isCrypto: true },
@@ -183,4 +192,44 @@ export function consolidateFiatBalances(
     unconvertedCurrencies: Array.from(unconvertedSet),
     cryptoByCurrency,
   };
+}
+
+/**
+ * Formats a foreign-currency amount's base-currency equivalent AND the exchange
+ * rate with 2 decimal places for the subtle italic sub-caption beneath amounts.
+ * Returns null if the currency already matches baseCurrency or rate is unavailable.
+ */
+export function formatBaseEquivalent(
+  amount: string | number | Decimal,
+  fromCurrency: string,
+  baseCurrency: string,
+  rateToBase: number | null | undefined
+): { convertedLabel: string; rateLabel: string; convertedValue: number } | null {
+  const from = fromCurrency.toUpperCase();
+  const base = baseCurrency.toUpperCase();
+  if (from === base || isCryptoCurrency(from)) return null;
+  if (!rateToBase || !Number.isFinite(rateToBase) || rateToBase <= 0) return null;
+
+  const baseInfo = getCurrencyInfo(base);
+  const convertedValue = toDecimal(amount).times(rateToBase).toNumber();
+  const absConverted = Math.abs(convertedValue);
+  const formattedAmt = new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(absConverted);
+  const sign = convertedValue < 0 ? "-" : "";
+  const convertedLabel = `${sign}${baseInfo.symbol} ${formattedAmt}`;
+
+  const fmt2 = (n: number) =>
+    new Intl.NumberFormat("en-US", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    }).format(n);
+
+  const rateLabel =
+    rateToBase >= 0.01
+      ? `1 ${from} = ${fmt2(rateToBase)} ${base}`
+      : `1 ${base} = ${fmt2(1 / rateToBase)} ${from}`;
+
+  return { convertedLabel, rateLabel, convertedValue };
 }

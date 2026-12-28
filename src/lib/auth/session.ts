@@ -40,6 +40,7 @@ export interface AuthenticatedHouseholdContext {
   household: Household;
   households: HouseholdSummary[];
   enabledModules: HouseholdModules;
+  declaredCurrencies: string[];
   subscription: ComputedSubscription;
   isFounder: boolean;
   userSettings: UserAppearanceSettings;
@@ -152,6 +153,13 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     isFounder = false;
   }
 
+  const rawDeclared = Array.isArray(household.declared_currencies)
+    ? household.declared_currencies.map((c) => String(c).toUpperCase())
+    : [];
+  const declaredCurrencies = Array.from(
+    new Set([household.base_currency.toUpperCase(), ...rawDeclared])
+  );
+
   return {
     user: {
       id: user.id,
@@ -174,6 +182,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     household,
     households,
     enabledModules: normalizeHouseholdModules(household.enabled_modules),
+    declaredCurrencies,
     subscription,
     isFounder,
     userSettings,

@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import { VellumLogo } from "@/components/brand/vellum-brand";
 import { Button } from "@/components/ui/button";
 
 export default function TermsPage() {
@@ -7,9 +8,8 @@ export default function TermsPage() {
     <div className="min-h-screen bg-background">
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:px-6">
-          <Link href="/?home=1" className="flex items-center gap-2 font-bold text-sm">
-            <ShieldCheck className="h-5 w-5 text-primary" />
-            HearthLedger
+          <Link href="/?home=1" className="hover:opacity-85 transition-opacity">
+            <VellumLogo compact />
           </Link>
           <Button asChild variant="ghost" size="sm">
             <Link href="/?home=1">
@@ -29,10 +29,10 @@ export default function TermsPage() {
         <section className="space-y-2">
           <h2 className="text-lg font-semibold">1. Nature of the Service</h2>
           <p>
-            HearthLedger is a household budgeting, cash envelope tracking, and financial
+            Vellum is a household budgeting, cash envelope tracking, and financial
             record-keeping software-as-a-service (SaaS) platform.{" "}
             <strong>
-              HearthLedger is NOT a bank, licensed financial institution, payment processor, e-money
+              Vellum is NOT a bank, licensed financial institution, payment processor, e-money
               issuer, custodian, investment advisor, or money transmitter.
             </strong>{" "}
             All balances, envelopes, transactions, exchange rates, and approvals are user-entered
@@ -70,7 +70,7 @@ export default function TermsPage() {
         <section className="space-y-2">
           <h2 className="text-lg font-semibold">5. Disclaimer &amp; Limitation of Liability</h2>
           <p>
-            HearthLedger does not provide financial, tax, or legal advice. Always verify critical
+            Vellum does not provide financial, tax, or legal advice. Always verify critical
             financial figures independently with your bank or licensed advisor. The service is
             provided &ldquo;as is&rdquo; without warranties of uninterrupted availability.
           </p>

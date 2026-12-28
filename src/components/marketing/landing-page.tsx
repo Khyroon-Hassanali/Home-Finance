@@ -4,17 +4,16 @@ import {
   ArrowRight,
   CheckCircle2,
   Coins,
+  EyeOff,
   HandCoins,
   Lock,
-  Palette,
   PiggyBank,
-  ShieldCheck,
-  Sparkles,
+  SlidersHorizontal,
   Wallet,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { VellumLogo } from "@/components/brand/vellum-brand";
 import { ThemeToggle } from "@/components/layout/theme-toggle";
 import { PricingGrid } from "./pricing-grid";
 import type { SubscriptionPlan } from "@/lib/saas/plans";
@@ -23,65 +22,65 @@ interface LandingPageProps {
   plans: SubscriptionPlan[];
 }
 
-const DIFFERENTIATORS = [
+const HIGHLIGHTS = [
   {
-    icon: Wallet,
-    title: "Physical Cash Envelopes",
+    icon: SlidersHorizontal,
+    title: "Modular by Design",
     description:
-      "Manage a Monthly Cash Pool, spending envelopes, and scheduled sinking funds with rollover rules and shortfall alerts.",
+      "Select Cash Envelopes, Category Budgets, or both during setup — enable only the instruments your household requires.",
+  },
+  {
+    icon: EyeOff,
+    title: "Private & Shared Side Income",
+    description:
+      "Record personal side income privately by default, or reveal individual streams inside the shared household view at will.",
+  },
+  {
+    icon: Coins,
+    title: "Live Multi-Currency Ledger",
+    description:
+      "Declare your working currencies in Settings. Every foreign amount carries its live base-currency equivalent directly beneath.",
   },
   {
     icon: HandCoins,
-    title: "Cash Custody & Spending Missions",
+    title: "Cash Custody & Missions",
     description:
-      "Hand cash to a household member without marking it spent until real purchases are logged. Track unspent cash and returns.",
+      "Trace physical cash issued to family members separately from actual expenditure, including unspent returns and handoffs.",
   },
   {
     icon: ArrowLeftRight,
     title: "Wrong-Envelope Reimbursements",
     description:
-      "Bought transport using Groceries cash? HearthLedger tracks the reimbursement obligation cleanly with zero double-counted spending.",
+      "When cash drawn for one category covers another, Vellum records the reimbursement obligation without double-counting spend.",
   },
   {
     icon: PiggyBank,
     title: "Dual-Approval Shared Savings",
     description:
-      "Shared savings withdrawals require independent approval — even administrators cannot approve their own withdrawal request.",
-  },
-  {
-    icon: Coins,
-    title: "Multi-Currency + Segregated Crypto",
-    description:
-      "Track TZS, USD, EUR, GBP, KES, UGX, and ZAR with recorded FX rates, plus BTC, ETH, and USDT completely separate from fiat.",
-  },
-  {
-    icon: Palette,
-    title: "Personalized Themes & PWA",
-    description:
-      "Install on Android, iPhone, or desktop. Choose from 8 curated color schemes, light/dark modes, corner styles, and layout density.",
+      "Protected reserves require independent co-approval prior to execution — even administrators cannot approve their own request.",
   },
 ];
 
 const FAQS = [
   {
-    q: "How does the 14-day free trial work?",
-    a: "Sign up with email, Google, or Microsoft. During setup, check the modules you want — cash envelopes, category budgets, or both — and unlock Household Pro free for 14 days with no credit card required.",
+    q: "Can we choose between envelopes and budgets?",
+    a: "Yes. Initial setup presents independent checkboxes for Cash Envelopes, Category Budgets, Cash Custody, Savings Approvals, Money Requests, Multi-Currency/Crypto, and Daily Reconciliation. Combine them freely and revise anytime in Settings.",
   },
   {
-    q: "Can other households see my financial records?",
-    a: "No. Every single table in PostgreSQL enforces Row Level Security scoped strictly by household_id. Your accounts, envelopes, receipts, and savings are mathematically isolated.",
+    q: "Are private side incomes genuinely invisible to other family members?",
+    a: "Yes. Privacy is enforced inside PostgreSQL using Row Level Security. Entries marked private can be queried, edited, and removed solely by their owner.",
   },
   {
-    q: "Does HearthLedger hold or move real money?",
-    a: "No. HearthLedger is a household budgeting, accounting, and financial record-keeping tool — not a bank, custodian, or money transmitter. You stay in complete control of your money.",
+    q: "How are foreign currency exchange rates handled?",
+    a: "Declare the currencies your home transacts in under Settings. Vellum retrieves live exchange rates to your base currency and displays the converted figure and rate to two decimal places directly beneath each foreign amount.",
   },
   {
-    q: "Can I pay using Mobile Money (M-Pesa / Tigo Pesa / Airtel Money)?",
-    a: "Yes — pick TZS on the billing page to submit a Mobile Money or bank transfer upgrade request, or pay globally by card via Stripe once enabled.",
+    q: "Does Vellum hold or transmit money?",
+    a: "No. Vellum is private record-keeping and stewardship software — not a bank, custodian, or money transmitter. Every figure remains strictly under your household's control.",
   },
   {
-    q: "What happens when my 14-day trial ends?",
-    a: "You never lose your financial data. You can still view and export your history, and simply upgrade in Billing whenever you are ready to resume adding transactions and inviting members.",
+    q: "How does the 14-day trial begin?",
+    a: "Create an account with email and password, or continue with Google or Microsoft. New households receive 14 days of Household Pro with no payment card required.",
   },
 ];
 
@@ -89,23 +88,25 @@ export function LandingPage({ plans }: LandingPageProps) {
   return (
     <div className="min-h-screen flex flex-col bg-background">
       {/* Header */}
-      <header className="sticky top-0 z-40 border-b border-border/70 bg-card/85 backdrop-blur">
+      <header className="sticky top-0 z-40 border-b border-border bg-card/90 backdrop-blur">
         <div className="mx-auto flex h-16 max-w-7xl items-center justify-between px-4 sm:px-6">
-          <Link href="/" className="flex items-center gap-2.5">
-            <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-primary text-primary-foreground shadow-sm">
-              <ShieldCheck className="h-5 w-5" />
-            </div>
-            <div className="leading-tight">
-              <p className="text-sm font-bold tracking-tight">HearthLedger</p>
-              <p className="text-[11px] text-muted-foreground hidden sm:block">Household Finance OS</p>
-            </div>
+          <Link href="/" className="hover:opacity-85 transition-opacity">
+            <VellumLogo compact />
           </Link>
 
-          <nav className="hidden md:flex items-center gap-6 text-sm font-medium text-muted-foreground">
-            <a href="#features" className="hover:text-foreground transition-colors">Features</a>
-            <a href="#security" className="hover:text-foreground transition-colors">Security</a>
-            <Link href="/pricing" className="hover:text-foreground transition-colors">Pricing</Link>
-            <a href="#faq" className="hover:text-foreground transition-colors">FAQ</a>
+          <nav className="hidden md:flex items-center gap-7 text-xs font-semibold uppercase tracking-[0.10em] text-muted-foreground">
+            <Link href="/features" className="hover:text-foreground transition-colors">
+              Features
+            </Link>
+            <a href="#security" className="hover:text-foreground transition-colors">
+              Security
+            </a>
+            <Link href="/pricing" className="hover:text-foreground transition-colors">
+              Pricing
+            </Link>
+            <a href="#faq" className="hover:text-foreground transition-colors">
+              FAQ
+            </a>
           </nav>
 
           <div className="flex items-center gap-2">
@@ -114,7 +115,7 @@ export function LandingPage({ plans }: LandingPageProps) {
               <Link href="/login">Sign in</Link>
             </Button>
             <Button asChild size="sm">
-              <Link href="/register">Start Free Trial</Link>
+              <Link href="/register">Begin 14-Day Trial</Link>
             </Button>
           </div>
         </div>
@@ -122,77 +123,135 @@ export function LandingPage({ plans }: LandingPageProps) {
 
       <main className="flex-1">
         {/* Hero */}
-        <section className="relative overflow-hidden border-b border-border/60">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-24 text-center space-y-8">
-            <div className="inline-flex items-center gap-2 rounded-full border border-primary/25 bg-accent/60 px-4 py-1.5 text-xs font-medium text-accent-foreground">
-              <Sparkles className="h-3.5 w-3.5 text-primary" />
-              14-Day Free Trial · Envelopes, Budgets, or Both
-            </div>
-
-            <div className="space-y-4 max-w-4xl mx-auto">
-              <h1 className="text-4xl sm:text-5xl lg:text-6xl font-bold tracking-tight text-foreground leading-[1.1]">
-                Household finance built around{" "}
-                <span className="text-primary">your style, shared trust,</span>{" "}
-                and multi-currency life.
-              </h1>
-              <p className="text-base sm:text-lg text-muted-foreground max-w-2xl mx-auto">
-                Choose only the modules you need during setup — physical cash envelopes, digital
-                category budgets, cash custody missions, wrong-envelope reimbursements,
-                dual-approval savings, and multi-currency tracking.
+        <section className="border-b border-border">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-24 grid grid-cols-1 lg:grid-cols-12 gap-12 items-center">
+            <div className="lg:col-span-7 space-y-6">
+              <p className="text-xs font-semibold uppercase tracking-[0.14em] text-[#A4854D]">
+                The Private Ledger for Your Home
               </p>
+
+              <h1 className="font-serif text-4xl sm:text-5xl lg:text-[54px] font-normal tracking-tight text-foreground leading-[1.12]">
+                Calm stewardship for shared households, cash envelopes, and multi-currency wealth.
+              </h1>
+
+              <p className="font-serif text-base sm:text-lg text-muted-foreground leading-relaxed max-w-2xl">
+                Reframe household finance from everyday clutter into deliberate order. Choose cash
+                envelopes, category budgets, or both — keep side income private or shared — and
+                track every balance in its original currency with live conversion beneath.
+              </p>
+
+              <div className="flex flex-col sm:flex-row items-stretch sm:items-center gap-3 pt-2">
+                <Button asChild size="lg" className="px-7 h-11">
+                  <Link href="/register">
+                    Start 14-Day Trial
+                    <ArrowRight className="h-4 w-4" />
+                  </Link>
+                </Button>
+                <Button asChild variant="outline" size="lg" className="px-7 h-11">
+                  <Link href="/features">Explore Features</Link>
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-x-6 gap-y-2 text-xs text-muted-foreground pt-2">
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#A4854D]" /> No card required
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#A4854D]" /> Database-isolated households
+                </span>
+                <span className="flex items-center gap-1.5">
+                  <CheckCircle2 className="h-3.5 w-3.5 text-[#A4854D]" /> Installable mobile PWA
+                </span>
+              </div>
             </div>
 
-            <div className="flex flex-col sm:flex-row items-center justify-center gap-3">
-              <Button asChild size="lg" className="w-full sm:w-auto px-8 h-12 text-base">
-                <Link href="/register">
-                  Start 14-Day Free Trial
-                  <ArrowRight className="h-4 w-4" />
-                </Link>
-              </Button>
-              <Button asChild variant="outline" size="lg" className="w-full sm:w-auto px-8 h-12 text-base">
-                <Link href="/login">Sign in to Household</Link>
-              </Button>
-            </div>
+            {/* Editorial Private Study Preview Card */}
+            <div className="lg:col-span-5">
+              <div className="rounded-lg border border-border bg-card shadow-sm overflow-hidden">
+                <div className="flex items-center justify-between border-b border-border bg-secondary/60 px-5 py-3">
+                  <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-muted-foreground">
+                    Sample Study Folio
+                  </span>
+                  <span className="text-[11px] text-[#A4854D] font-medium">All obligations covered</span>
+                </div>
+                <div className="p-5 space-y-5">
+                  <div className="flex items-baseline justify-between border-b border-border pb-4">
+                    <div>
+                      <p className="text-[11px] uppercase tracking-[0.08em] text-muted-foreground">
+                        USD Reserve Account
+                      </p>
+                      <p className="text-2xl font-semibold tabular-nums text-foreground mt-0.5">
+                        $ 2,450.00
+                      </p>
+                      <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums mt-0.5">
+                        ≈ TSh 6,492,500.00 (1 USD = 2,650.00 TZS)
+                      </p>
+                    </div>
+                    <Wallet className="h-5 w-5 text-[#A4854D]" />
+                  </div>
 
-            <div className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs text-muted-foreground pt-2">
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-success" /> No credit card required
-              </span>
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-success" /> Private RLS household isolation
-              </span>
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-success" /> Installable mobile PWA
-              </span>
-              <span className="flex items-center gap-1.5">
-                <CheckCircle2 className="h-3.5 w-3.5 text-success" /> Cancel anytime
-              </span>
+                  <div className="space-y-3 text-sm">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <p className="font-medium text-foreground">Groceries Cash Mission</p>
+                        <p className="text-xs text-muted-foreground">22,000 remaining in custody</p>
+                      </div>
+                      <span className="tabular-nums font-medium">TSh 78,000</span>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-border/70 pt-3">
+                      <div>
+                        <p className="font-medium text-foreground">Advisory Side Income</p>
+                        <p className="text-xs text-muted-foreground">Private — owner only</p>
+                      </div>
+                      <div className="text-right">
+                        <p className="tabular-nums font-medium">€ 420.00</p>
+                        <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
+                          ≈ TSh 1,210,440.00
+                        </p>
+                      </div>
+                    </div>
+                    <div className="flex items-center justify-between border-t border-border/70 pt-3">
+                      <div>
+                        <p className="font-medium text-foreground">Family Reserve Withdrawal</p>
+                        <p className="text-xs text-muted-foreground">Awaiting 2nd approval</p>
+                      </div>
+                      <span className="text-[11px] font-semibold uppercase tracking-[0.08em] text-[#A4854D]">
+                        Pending
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              </div>
             </div>
           </div>
         </section>
 
-        {/* Differentiators */}
+        {/* Overview of Core Capabilities */}
         <section id="features" className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-20 space-y-12">
-          <div className="text-center max-w-2xl mx-auto space-y-3">
-            <Badge variant="secondary">Why HearthLedger</Badge>
-            <h2 className="text-3xl font-bold tracking-tight">
-              Engineered like a ledger, not a spreadsheet
-            </h2>
-            <p className="text-muted-foreground">
-              Every withdrawal, transfer, custody handoff, reimbursement, and savings approval is
-              recorded as an immutable double-entry transaction.
-            </p>
+          <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border pb-6">
+            <div className="space-y-2 max-w-2xl">
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#A4854D]">
+                Capabilities
+              </p>
+              <h2 className="font-serif text-3xl font-normal tracking-tight">
+                Clarity over clutter. Order without effort.
+              </h2>
+            </div>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/features">
+                View Complete Feature Guide
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </Button>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-            {DIFFERENTIATORS.map(({ icon: Icon, title, description }) => (
-              <Card key={title} className="hover:shadow-md transition-shadow">
+            {HIGHLIGHTS.map(({ icon: Icon, title, description }) => (
+              <Card key={title} className="bg-card border-border hover:border-[#A4854D]/60 transition-colors">
                 <CardHeader className="space-y-3">
-                  <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-                    <Icon className="h-5 w-5" />
-                  </div>
-                  <CardTitle className="text-lg">{title}</CardTitle>
-                  <CardDescription className="text-sm leading-relaxed">
+                  <Icon className="h-5 w-5 text-[#A4854D]" />
+                  <CardTitle className="text-base font-semibold tracking-tight">{title}</CardTitle>
+                  <CardDescription className="text-sm leading-relaxed font-serif">
                     {description}
                   </CardDescription>
                 </CardHeader>
@@ -201,35 +260,34 @@ export function LandingPage({ plans }: LandingPageProps) {
           </div>
         </section>
 
-        {/* Security Callout */}
-        <section id="security" className="border-y border-border/60 bg-secondary/40">
-          <div className="mx-auto max-w-7xl px-4 sm:px-6 py-14 sm:py-16 grid grid-cols-1 lg:grid-cols-2 gap-8 items-center">
+        {/* Security Section */}
+        <section id="security" className="border-y border-border bg-secondary/50">
+          <div className="mx-auto max-w-7xl px-4 sm:px-6 py-16 grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
             <div className="space-y-4">
-              <Badge variant="outline" className="border-primary/30 text-primary bg-card">
-                Security-First Architecture
-              </Badge>
-              <h2 className="text-3xl font-bold tracking-tight">
-                Your household data belongs only to your household
+              <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#A4854D]">
+                Architecture &amp; Discretion
+              </p>
+              <h2 className="font-serif text-3xl font-normal tracking-tight">
+                Every household resides in its own sealed ledger.
               </h2>
-              <p className="text-muted-foreground leading-relaxed">
-                Built on PostgreSQL with strict Row Level Security on every table, private receipt
-                storage buckets, server-verified scrypt PIN lock, and real WebAuthn biometric
-                passkeys. Even inside the same household, shared savings withdrawals enforce
-                non-bypassable dual approval.
+              <p className="font-serif text-muted-foreground leading-relaxed">
+                PostgreSQL Row Level Security governs all accounts, envelopes, receipts, and
+                private side incomes. Completed ledger entries are append-only — adjustments are
+                posted strictly through balanced reversals.
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               {[
-                { label: "Database Isolation", detail: "PostgreSQL RLS across all tables scoped by household_id." },
-                { label: "Immutable Ledger", detail: "Append-only transactions; corrections require formal reversals." },
-                { label: "App Lock & Passkeys", detail: "Salted scrypt PIN + native WebAuthn biometric unlock." },
-                { label: "Duplicate Protection", detail: "Atomic transactions with idempotency keys & row locking." },
+                { label: "Row Level Isolation", detail: "Strict household_id boundaries enforced at database level." },
+                { label: "Immutable Double-Entry", detail: "No silent edits or deleted financial history." },
+                { label: "scrypt PIN & Passkeys", detail: "Real WebAuthn biometrics and server-hashed PIN lock." },
+                { label: "Private Side Income", detail: "Unshared entries are hidden even from household owners." },
               ].map((item) => (
-                <Card key={item.label}>
+                <Card key={item.label} className="bg-card">
                   <CardContent className="p-4 space-y-1">
                     <div className="flex items-center gap-2 text-sm font-semibold">
-                      <Lock className="h-4 w-4 text-primary" />
+                      <Lock className="h-4 w-4 text-[#A4854D]" />
                       {item.label}
                     </div>
                     <p className="text-xs text-muted-foreground">{item.detail}</p>
@@ -242,14 +300,16 @@ export function LandingPage({ plans }: LandingPageProps) {
 
         {/* Pricing */}
         <section id="pricing" className="mx-auto max-w-7xl px-4 sm:px-6 py-16 sm:py-20 space-y-12">
-          <div className="text-center max-w-2xl mx-auto space-y-3">
-            <Badge variant="secondary">Simple, Transparent Pricing</Badge>
-            <h2 className="text-3xl font-bold tracking-tight">
-              Start free for 14 days, then pick what fits your household
+          <div className="text-center max-w-2xl mx-auto space-y-2.5">
+            <p className="text-xs font-semibold uppercase tracking-[0.12em] text-[#A4854D]">
+              Membership Plans
+            </p>
+            <h2 className="font-serif text-3xl font-normal tracking-tight">
+              Composed pricing for homes of every scale
             </h2>
-            <p className="text-muted-foreground">
-              Switch between USD and TZS pricing or save 17% with annual billing. Every plan starts
-              with a full 14-day trial.
+            <p className="text-sm text-muted-foreground">
+              Every workspace opens with a 14-day trial of Household Pro. Switch between USD and
+              TZS, or save 17% on annual billing.
             </p>
           </div>
 
@@ -257,18 +317,18 @@ export function LandingPage({ plans }: LandingPageProps) {
         </section>
 
         {/* FAQ */}
-        <section id="faq" className="border-t border-border/60 bg-secondary/30">
-          <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16 sm:py-20 space-y-8">
-            <h2 className="text-3xl font-bold tracking-tight text-center">
-              Frequently Asked Questions
+        <section id="faq" className="border-t border-border bg-secondary/40">
+          <div className="mx-auto max-w-4xl px-4 sm:px-6 py-16 space-y-8">
+            <h2 className="font-serif text-3xl font-normal tracking-tight text-center">
+              Questions &amp; Answers
             </h2>
             <div className="space-y-4">
               {FAQS.map((item) => (
-                <Card key={item.q}>
+                <Card key={item.q} className="bg-card">
                   <CardHeader className="pb-2">
-                    <CardTitle className="text-base">{item.q}</CardTitle>
+                    <CardTitle className="text-base font-semibold">{item.q}</CardTitle>
                   </CardHeader>
-                  <CardContent className="text-sm text-muted-foreground leading-relaxed">
+                  <CardContent className="text-sm font-serif text-muted-foreground leading-relaxed">
                     {item.a}
                   </CardContent>
                 </Card>
@@ -281,12 +341,13 @@ export function LandingPage({ plans }: LandingPageProps) {
       {/* Footer */}
       <footer className="border-t border-border bg-card">
         <div className="mx-auto max-w-7xl px-4 sm:px-6 py-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-muted-foreground">
-          <div className="flex items-center gap-2">
-            <ShieldCheck className="h-4 w-4 text-primary" />
-            <span className="font-semibold text-foreground">HearthLedger</span>
-            <span>· Record-keeping &amp; budgeting software (not a bank or money transmitter).</span>
+          <div className="flex items-center gap-3">
+            <VellumLogo compact />
+            <span className="hidden sm:inline text-border">|</span>
+            <span>Private budgeting software — not a bank or money transmitter.</span>
           </div>
           <div className="flex items-center gap-5">
+            <Link href="/features" className="hover:text-foreground">Features</Link>
             <Link href="/pricing" className="hover:text-foreground">Pricing</Link>
             <Link href="/terms" className="hover:text-foreground">Terms</Link>
             <Link href="/privacy" className="hover:text-foreground">Privacy</Link>

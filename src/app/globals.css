@@ -17,6 +17,7 @@
   --color-muted-foreground: var(--muted-foreground);
   --color-accent: var(--accent);
   --color-accent-foreground: var(--accent-foreground);
+  --color-brass: var(--brass);
   --color-destructive: var(--destructive);
   --color-destructive-foreground: var(--destructive-foreground);
   --color-success: var(--success);
@@ -29,70 +30,82 @@
   --color-input: var(--input);
   --color-ring: var(--ring);
   --font-sans: "Inter", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --font-serif: "Georgia", "Iowan Old Style", "Palatino Linotype", "Times New Roman", serif;
   --radius-sm: calc(var(--radius) - 4px);
   --radius-md: calc(var(--radius) - 2px);
   --radius-lg: var(--radius);
   --radius-xl: calc(var(--radius) + 4px);
 }
 
+/* Vellum Signature Light (Default) */
 :root {
-  --background: #f8fafc;
-  --foreground: #0f172a;
+  --background: #fcfaf6;
+  --foreground: #2b211a;
   --card: #ffffff;
-  --card-foreground: #0f172a;
+  --card-foreground: #2b211a;
   --popover: #ffffff;
-  --popover-foreground: #0f172a;
-  --primary: #0f766e;
-  --primary-foreground: #ffffff;
-  --secondary: #f1f5f9;
-  --secondary-foreground: #0f172a;
-  --muted: #f1f5f9;
-  --muted-foreground: #64748b;
-  --accent: #e6f4f1;
-  --accent-foreground: #0f766e;
-  --destructive: #dc2626;
-  --destructive-foreground: #ffffff;
-  --success: #059669;
-  --success-foreground: #ffffff;
-  --warning: #d97706;
-  --warning-foreground: #ffffff;
-  --info: #2563eb;
-  --info-foreground: #ffffff;
-  --border: #e2e8f0;
-  --input: #cbd5e1;
-  --ring: #0f766e;
-  --radius: 0.75rem;
+  --popover-foreground: #2b211a;
+  --primary: #2b211a;
+  --primary-foreground: #fcfaf6;
+  --secondary: #f3ede2;
+  --secondary-foreground: #2b211a;
+  --muted: #f3ede2;
+  --muted-foreground: #6e6257;
+  --accent: #f3ede2;
+  --accent-foreground: #8c6d37;
+  --brass: #a4854d;
+  --destructive: #9f2c2c;
+  --destructive-foreground: #fcfaf6;
+  --success: #2f6b4f;
+  --success-foreground: #fcfaf6;
+  --warning: #a47126;
+  --warning-foreground: #fcfaf6;
+  --info: #375776;
+  --info-foreground: #fcfaf6;
+  --border: #dfd7c8;
+  --input: #d4c8b4;
+  --ring: #a4854d;
+  --radius: 0.5rem;
 }
 
+/* Vellum Obsidian Dark (Default Dark) */
 .dark {
-  --background: #090e17;
-  --foreground: #f1f5f9;
-  --card: #111827;
-  --card-foreground: #f1f5f9;
-  --popover: #111827;
-  --popover-foreground: #f1f5f9;
-  --primary: #14b8a6;
-  --primary-foreground: #042f2e;
-  --secondary: #1e293b;
-  --secondary-foreground: #f1f5f9;
-  --muted: #1e293b;
-  --muted-foreground: #94a3b8;
-  --accent: #134e4a;
-  --accent-foreground: #99f6e4;
-  --destructive: #ef4444;
-  --destructive-foreground: #ffffff;
-  --success: #10b981;
-  --success-foreground: #022c22;
-  --warning: #f59e0b;
-  --warning-foreground: #451a03;
-  --info: #3b82f6;
-  --info-foreground: #eff6ff;
-  --border: #1e293b;
-  --input: #334155;
-  --ring: #14b8a6;
+  --background: #141517;
+  --foreground: #f3ede2;
+  --card: #1b1c1f;
+  --card-foreground: #f3ede2;
+  --popover: #1b1c1f;
+  --popover-foreground: #f3ede2;
+  --primary: #a4854d;
+  --primary-foreground: #141517;
+  --secondary: #22201d;
+  --secondary-foreground: #f3ede2;
+  --muted: #22201d;
+  --muted-foreground: #a89f92;
+  --accent: #2b211a;
+  --accent-foreground: #f3ede2;
+  --brass: #a4854d;
+  --destructive: #d45b5b;
+  --destructive-foreground: #141517;
+  --success: #5ea380;
+  --success-foreground: #141517;
+  --warning: #d0a254;
+  --warning-foreground: #141517;
+  --info: #789bc0;
+  --info-foreground: #141517;
+  --border: #2e2a25;
+  --input: #3b352d;
+  --ring: #a4854d;
 }
 
 /* Color Schemes (Light) */
+[data-color-scheme="vellum"] {
+  --primary: #2b211a;
+  --primary-foreground: #fcfaf6;
+  --accent: #f3ede2;
+  --accent-foreground: #8c6d37;
+  --ring: #a4854d;
+}
 [data-color-scheme="emerald"] {
   --primary: #0f766e;
   --primary-foreground: #ffffff;
@@ -151,6 +164,13 @@
 }
 
 /* Color Schemes (Dark) */
+.dark[data-color-scheme="vellum"] {
+  --primary: #a4854d;
+  --primary-foreground: #141517;
+  --accent: #2b211a;
+  --accent-foreground: #f3ede2;
+  --ring: #a4854d;
+}
 .dark[data-color-scheme="emerald"] {
   --primary: #14b8a6;
   --primary-foreground: #042f2e;
@@ -210,13 +230,13 @@
 
 /* Corner Radius */
 [data-radius="sharp"] {
-  --radius: 0.375rem;
+  --radius: 0.25rem;
 }
 [data-radius="default"] {
-  --radius: 0.75rem;
+  --radius: 0.5rem;
 }
 [data-radius="rounded"] {
-  --radius: 1.125rem;
+  --radius: 1rem;
 }
 
 /* Layout Density */
@@ -243,4 +263,9 @@ body {
 
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+.font-handwriting {
+  font-family: "Georgia", "Iowan Old Style", "Palatino Linotype", serif;
+  font-style: italic;
 }

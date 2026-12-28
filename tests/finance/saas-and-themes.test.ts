@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/pglite-db";
 import { computeSubscriptionStatus, DEFAULT_PLANS } from "@/lib/saas/plans";
 import { getBudgetSectionLabel, normalizeHouseholdModules } from "@/lib/household/modules";
+import { formatBaseEquivalent } from "@/lib/finance/money";
 
 const OWNER_A = "10000000-0000-4000-8000-0000000000a1";
 const OWNER_B = "10000000-0000-4000-8000-0000000000b1";
@@ -504,5 +505,96 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     expect(getBudgetSectionLabel(normalizeHouseholdModules({ envelopes: false, budgets: true }))).toBe(
       "Budgets"
     );
+  });
+
+  it("enforces RLS privacy on side_incomes, supports declared currencies, and formats live FX to 2 decimals", async () => {
+    const PARTNER_A = "10000000-0000-4000-8000-0000000000a2";
+    await db.seedUser(PARTNER_A, "Partner A", "partner-a@example.com");
+
+    // Add PARTNER_A to household A
+    await db.pg.query(
+      `INSERT INTO public.household_members (household_id, user_id, role, status)
+       VALUES ($1, $2, 'member', 'active') ON CONFLICT (household_id, user_id) DO NOTHING`,
+      [hhA, PARTNER_A]
+    );
+
+    // OWNER_A adds a PRIVATE side income
+    const privRes = await db.queryAsUser<{ id: string }>(
+      OWNER_A,
+      `INSERT INTO public.side_incomes (household_id, owner_user_id, source_name, amount, currency, frequency, is_shared_with_household)
+       VALUES ($1, $2, 'Secret Advisory', 500, 'USD', 'monthly', false) RETURNING id`,
+      [hhA, OWNER_A]
+    );
+    const privId = privRes.rows[0]!.id;
+
+    // PARTNER_A in the SAME household CANNOT see the private side income
+    const partnerSeePriv = await db.queryAsUser(
+      PARTNER_A,
+      `SELECT id FROM public.side_incomes WHERE id = $1`,
+      [privId]
+    );
+    expect(partnerSeePriv.rows).toHaveLength(0);
+
+    // PARTNER_A CANNOT update or delete OWNER_A's side income
+    const partnerUpd = await db.queryAsUser(
+      PARTNER_A,
+      `UPDATE public.side_incomes SET is_shared_with_household = true WHERE id = $1 RETURNING id`,
+      [privId]
+    );
+    expect(partnerUpd.rows).toHaveLength(0);
+
+    // OWNER_A toggles sharing ON -> PARTNER_A can now view it, OWNER_B (other household) STILL cannot
+    await db.queryAsUser(
+      OWNER_A,
+      `UPDATE public.side_incomes SET is_shared_with_household = true WHERE id = $1`,
+      [privId]
+    );
+
+    const partnerSeeShared = await db.queryAsUser(
+      PARTNER_A,
+      `SELECT id FROM public.side_incomes WHERE id = $1`,
+      [privId]
+    );
+    expect(partnerSeeShared.rows).toHaveLength(1);
+
+    const otherHhSee = await db.queryAsUser(
+      OWNER_B,
+      `SELECT id FROM public.side_incomes WHERE id = $1`,
+      [privId]
+    );
+    expect(otherHhSee.rows).toHaveLength(0);
+
+    // Declare EUR on household A and post a direct EUR expense without pre-creating EUR account
+    await db.queryAsUser(
+      OWNER_A,
+      `UPDATE public.households SET declared_currencies = ARRAY['TZS', 'USD', 'EUR']::text[] WHERE id = $1`,
+      [hhA]
+    );
+
+    const expRes = await db.queryAsUser<{ id: string }>(
+      OWNER_A,
+      `SELECT public.rpc_record_expense($1, NULL, 75, 'EUR', 'Flight booking fee', NULL, NULL, 'Airline', 'Travel', 'card', now(), NULL, 'eur-auto-1') AS id`,
+      [hhA]
+    );
+    expect(expRes.rows[0]?.id).toBeTruthy();
+
+    const eurAcct = await db.queryAsUser<{ name: string; currency: string }>(
+      OWNER_A,
+      `SELECT name, currency FROM public.financial_accounts WHERE household_id = $1 AND currency = 'EUR'`,
+      [hhA]
+    );
+    expect(eurAcct.rows).toHaveLength(1);
+    expect(eurAcct.rows[0]?.name).toBe("Cash (EUR)");
+
+    // formatBaseEquivalent always uses 2 decimals for both amount and rate
+    const usdToTzs = formatBaseEquivalent(250, "USD", "TZS", 2650.5);
+    expect(usdToTzs?.convertedLabel).toBe("TSh 662,625.00");
+    expect(usdToTzs?.rateLabel).toBe("1 USD = 2,650.50 TZS");
+
+    const tzsToUsd = formatBaseEquivalent(265000, "TZS", "USD", 1 / 2650);
+    expect(tzsToUsd?.convertedLabel).toBe("$ 100.00");
+    expect(tzsToUsd?.rateLabel).toBe("1 USD = 2,650.00 TZS");
+
+    expect(formatBaseEquivalent(100, "TZS", "TZS", 1)).toBeNull();
   });
 });

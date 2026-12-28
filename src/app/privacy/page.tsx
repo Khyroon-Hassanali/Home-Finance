@@ -1,5 +1,6 @@
 import Link from "next/link";
-import { ArrowLeft, ShieldCheck } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
+import { VellumLogo } from "@/components/brand/vellum-brand";
 import { Button } from "@/components/ui/button";
 
 export default function PrivacyPage() {
@@ -7,9 +8,8 @@ export default function PrivacyPage() {
     <div className="min-h-screen bg-background">
       <header className="border-b border-border bg-card">
         <div className="mx-auto flex h-16 max-w-4xl items-center justify-between px-4 sm:px-6">
-          <Link href="/?home=1" className="flex items-center gap-2 font-bold text-sm">
-            <ShieldCheck className="h-5 w-5 text-primary" />
-            HearthLedger
+          <Link href="/?home=1" className="hover:opacity-85 transition-opacity">
+            <VellumLogo compact />
           </Link>
           <Button asChild variant="ghost" size="sm">
             <Link href="/?home=1">
@@ -39,7 +39,7 @@ export default function PrivacyPage() {
         <section className="space-y-2">
           <h2 className="text-lg font-semibold">2. Strict Household Isolation</h2>
           <p>
-            Every financial record in HearthLedger is isolated inside PostgreSQL using Row Level
+            Every financial record in Vellum is isolated inside PostgreSQL using Row Level
             Security (RLS) policies scoped by <code>household_id</code>. Receipt attachments are
             stored in private, household-scoped buckets. Other customers cannot access your data.
           </p>

@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getLiveFxRates, liveRatesToRecords } from "@/lib/finance/live-fx";
 import { consolidateFiatBalances, convertAmount, formatMoney, isCryptoCurrency } from "@/lib/finance/money";
 import { calculateScheduledFunding } from "@/lib/finance/calculators";
 import type { PaymentInterval } from "@/lib/finance/types";
@@ -136,7 +137,9 @@ export default async function DashboardPage() {
   };
 
   const accounts = accountsRes.data ?? [];
-  const rates = ratesRes.data ?? [];
+  const savedRates = ratesRes.data ?? [];
+  const liveFx = await getLiveFxRates(baseCcy, savedRates);
+  const rates = [...savedRates, ...liveRatesToRecords(baseCcy, liveFx.ratesToBase)];
   const envelopes = envelopesRes.data ?? [];
   const expenses = expensesRes.data ?? [];
 

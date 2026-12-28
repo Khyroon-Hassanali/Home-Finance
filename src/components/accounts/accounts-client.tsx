@@ -51,6 +51,7 @@ import {
   isCryptoCurrency,
   type ExchangeRateRecord,
 } from "@/lib/finance/money";
+import { ForeignAmount } from "@/components/finance/foreign-amount";
 import type { FinancialAccountType } from "@/lib/finance/types";
 import { formatShortDate } from "@/lib/utils";
 
@@ -69,6 +70,7 @@ export interface AccountListItem {
 interface AccountsClientProps {
   householdId: string;
   baseCurrency: string;
+  liveRatesToBase?: Record<string, number>;
   canManageAccounts: boolean;
   canRecordIncome: boolean;
   canTransfer: boolean;
@@ -88,6 +90,7 @@ const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
 export function AccountsClient({
   householdId,
   baseCurrency,
+  liveRatesToBase = {},
   canManageAccounts,
   canRecordIncome,
   canTransfer,
@@ -502,11 +505,25 @@ export function AccountsClient({
                             </Badge>
                           </TableCell>
                           <TableCell>{acc.currency}</TableCell>
-                          <TableCell className="text-right font-semibold tabular-nums">
-                            {formatMoney(acc.balance, acc.currency)}
+                          <TableCell className="text-right">
+                            <ForeignAmount
+                              amount={acc.balance}
+                              currency={acc.currency}
+                              baseCurrency={baseCurrency}
+                              ratesToBase={liveRatesToBase}
+                              align="right"
+                              amountClassName="font-semibold"
+                            />
                           </TableCell>
                           <TableCell className="text-right tabular-nums text-muted-foreground">
-                            {conv ? formatMoney(conv.converted, baseCurrency) : "Rate needed"}
+                            {conv
+                              ? formatMoney(conv.converted, baseCurrency)
+                              : liveRatesToBase[acc.currency.toUpperCase()]
+                                ? formatMoney(
+                                    Number(acc.balance) * (liveRatesToBase[acc.currency.toUpperCase()] ?? 0),
+                                    baseCurrency
+                                  )
+                                : "Rate needed"}
                           </TableCell>
                         </TableRow>
                       );

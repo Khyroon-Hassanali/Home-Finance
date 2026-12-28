@@ -29,6 +29,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { formatMoney } from "@/lib/finance/money";
+import { ForeignAmount } from "@/components/finance/foreign-amount";
 import { formatDateTime } from "@/lib/utils";
 
 export interface TimelineTxItem {
@@ -57,6 +58,8 @@ export interface AuditLogItem {
 
 interface TimelineClientProps {
   householdId: string;
+  baseCurrency?: string;
+  liveRatesToBase?: Record<string, number>;
   canReverse: boolean;
   memberNames: Record<string, string>;
   transactions: TimelineTxItem[];
@@ -65,6 +68,8 @@ interface TimelineClientProps {
 
 export function TimelineClient({
   householdId,
+  baseCurrency = "TZS",
+  liveRatesToBase = {},
   canReverse,
   memberNames,
   transactions,
@@ -227,8 +232,15 @@ export function TimelineClient({
                           {t.source_name ?? "—"} → {t.destination_name ?? "—"}
                         </TableCell>
                         <TableCell className="text-xs">{memberNames[t.initiated_by] ?? "Member"}</TableCell>
-                        <TableCell className="text-right font-semibold tabular-nums whitespace-nowrap">
-                          {formatMoney(t.amount, t.currency)}
+                        <TableCell className="text-right whitespace-nowrap">
+                          <ForeignAmount
+                            amount={t.amount}
+                            currency={t.currency}
+                            baseCurrency={baseCurrency}
+                            ratesToBase={liveRatesToBase}
+                            align="right"
+                            amountClassName="font-semibold"
+                          />
                         </TableCell>
                         <TableCell>
                           <Badge variant={t.status === "reversed" ? "warning" : "success"}>

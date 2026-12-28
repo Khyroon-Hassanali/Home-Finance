@@ -45,7 +45,8 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
-import { formatMoney } from "@/lib/finance/money";
+import { CURRENCIES, formatBaseEquivalent, formatMoney } from "@/lib/finance/money";
+import { ForeignAmount } from "@/components/finance/foreign-amount";
 import { formatDateTime } from "@/lib/utils";
 
 export interface ExpenseListItem {
@@ -77,6 +78,8 @@ interface ExpensesClientProps {
   householdId: string;
   userId: string;
   baseCurrency: string;
+  declaredCurrencies?: string[];
+  liveRatesToBase?: Record<string, number>;
   canRecordExpense: boolean;
   initialMissionId?: string | null;
   envelopes: Array<{ id: string; name: string; currency: string; balance: string }>;
@@ -90,6 +93,8 @@ export function ExpensesClient({
   householdId,
   userId,
   baseCurrency,
+  declaredCurrencies,
+  liveRatesToBase = {},
   canRecordExpense,
   initialMissionId,
   envelopes,
@@ -105,8 +110,11 @@ export function ExpensesClient({
 
   // Entry dialog
   const [open, setOpen] = useState(Boolean(initialMissionId));
-  const [sourceMode, setSourceMode] = useState<"envelope" | "mission" | "account">(
+  const [sourceMode, setSourceMode] = useState<"envelope" | "mission" | "account" | "foreign">(
     initialMissionId ? "mission" : "envelope"
+  );
+  const [foreignCurrency, setForeignCurrency] = useState(
+    (declaredCurrencies ?? []).find((c) => c !== baseCurrency) ?? baseCurrency
   );
   const [envelopeId, setEnvelopeId] = useState(envelopes[0]?.id ?? "");
   const [missionId, setMissionId] = useState(initialMissionId ?? openMissions[0]?.id ?? "");
@@ -178,7 +186,16 @@ export function ExpensesClient({
       ? selectedMission?.currency ?? baseCurrency
       : sourceMode === "account"
         ? selectedAccount?.currency ?? baseCurrency
-        : selectedEnv?.currency ?? baseCurrency;
+        : sourceMode === "foreign"
+          ? foreignCurrency
+          : selectedEnv?.currency ?? baseCurrency;
+
+  const amountPreview = formatBaseEquivalent(
+    amount || 0,
+    effectiveCurrency,
+    baseCurrency,
+    liveRatesToBase[effectiveCurrency.toUpperCase()] ?? null
+  );
 
   const isWrongEnvelope =
     sourceMode === "mission" &&
@@ -244,7 +261,7 @@ export function ExpensesClient({
       const engine = new FinancialEngine(supabase);
       const expenseId = await engine.recordExpense({
         householdId,
-        envelopeId: envelopeId || null,
+        envelopeId: sourceMode === "foreign" ? null : envelopeId || null,
         amount: Number(amount),
         currency: effectiveCurrency,
         description,
@@ -321,7 +338,7 @@ export function ExpensesClient({
                   <Label>Funding Source</Label>
                   <Select
                     value={sourceMode}
-                    onValueChange={(v) => setSourceMode(v as "envelope" | "mission" | "account")}
+                    onValueChange={(v) => setSourceMode(v as "envelope" | "mission" | "account" | "foreign")}
                   >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
@@ -332,9 +349,31 @@ export function ExpensesClient({
                       <SelectItem value="account" disabled={accounts.length === 0}>
                         Direct from Bank / Cash Account
                       </SelectItem>
+                      <SelectItem value="foreign">
+                        Direct / Declared Foreign Currency
+                      </SelectItem>
                     </SelectContent>
                   </Select>
                 </div>
+
+                {sourceMode === "foreign" ? (
+                  <div className="space-y-1.5">
+                    <Label>Declared Currency</Label>
+                    <Select value={foreignCurrency} onValueChange={setForeignCurrency}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {(declaredCurrencies ?? [baseCurrency]).map((c) => (
+                          <SelectItem key={c} value={c}>
+                            {c} — {CURRENCIES[c]?.name ?? c}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <p className="text-[11px] text-muted-foreground">
+                      Posts in {foreignCurrency}; creates a Cash ({foreignCurrency}) account automatically if needed.
+                    </p>
+                  </div>
+                ) : null}
 
                 {sourceMode === "mission" ? (
                   <div className="space-y-1.5">
@@ -368,19 +407,21 @@ export function ExpensesClient({
                   </div>
                 ) : null}
 
-                <div className="space-y-1.5">
-                  <Label>Expense Envelope (Category)</Label>
-                  <Select value={envelopeId} onValueChange={setEnvelopeId}>
-                    <SelectTrigger><SelectValue placeholder="Choose envelope" /></SelectTrigger>
-                    <SelectContent>
-                      {envelopes.map((e) => (
-                        <SelectItem key={e.id} value={e.id}>
-                          {e.name} ({formatMoney(e.balance, e.currency)})
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                </div>
+                {sourceMode !== "foreign" ? (
+                  <div className="space-y-1.5">
+                    <Label>Expense Envelope (Category)</Label>
+                    <Select value={envelopeId} onValueChange={setEnvelopeId}>
+                      <SelectTrigger><SelectValue placeholder="Choose envelope" /></SelectTrigger>
+                      <SelectContent>
+                        {envelopes.map((e) => (
+                          <SelectItem key={e.id} value={e.id}>
+                            {e.name} ({formatMoney(e.balance, e.currency)})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
 
                 {isWrongEnvelope ? (
                   <Alert variant="warning">
@@ -399,6 +440,11 @@ export function ExpensesClient({
                   <div className="space-y-1.5">
                     <Label>Amount ({effectiveCurrency})</Label>
                     <Input type="number" step="any" min="0" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+                    {amountPreview && Number(amount) > 0 ? (
+                      <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
+                        ≈ {amountPreview.convertedLabel} ({amountPreview.rateLabel})
+                      </p>
+                    ) : null}
                   </div>
                   <div className="space-y-1.5">
                     <Label>Payment method</Label>
@@ -543,8 +589,15 @@ export function ExpensesClient({
                         ) : null}
                       </div>
                     </TableCell>
-                    <TableCell className="text-right font-semibold tabular-nums">
-                      {formatMoney(e.amount, e.currency)}
+                    <TableCell className="text-right">
+                      <ForeignAmount
+                        amount={e.amount}
+                        currency={e.currency}
+                        baseCurrency={baseCurrency}
+                        ratesToBase={liveRatesToBase}
+                        align="right"
+                        amountClassName="font-semibold"
+                      />
                     </TableCell>
                   </TableRow>
                 ))
