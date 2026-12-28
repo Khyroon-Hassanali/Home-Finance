@@ -52,6 +52,8 @@ import {
   type ExchangeRateRecord,
 } from "@/lib/finance/money";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
+import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
+import { getAvailableAccountTypesForCountry } from "@/lib/finance/countries";
 import type { FinancialAccountType } from "@/lib/finance/types";
 import { formatShortDate } from "@/lib/utils";
 
@@ -70,6 +72,11 @@ export interface AccountListItem {
 interface AccountsClientProps {
   householdId: string;
   baseCurrency: string;
+  countryCode?: string;
+  requireBankCharges?: boolean;
+  isSuperAdmin?: boolean;
+  hideCrypto?: boolean;
+  hideFx?: boolean;
   declaredCurrencies?: string[];
   declaredCryptos?: string[];
   liveRatesToBase?: Record<string, number>;
@@ -85,6 +92,8 @@ const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
   cash_in_hand: "Cash in Hand",
   cash_pool: "Monthly Cash Pool",
   physical_savings: "Physical Savings",
+  mobile_money: "Mobile Money",
+  topup_card: "Topup Card",
   crypto: "Crypto Wallet",
   other: "Other Account",
 };
@@ -92,6 +101,10 @@ const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
 export function AccountsClient({
   householdId,
   baseCurrency,
+  countryCode = "TZ",
+  requireBankCharges = false,
+  hideCrypto = false,
+  hideFx = false,
   declaredCurrencies,
   declaredCryptos,
   liveRatesToBase = {},
@@ -124,8 +137,21 @@ export function AccountsClient({
   const [trfToId, setTrfToId] = useState(accounts[1]?.ledger_account_id ?? "");
   const [trfAmount, setTrfAmount] = useState("");
   const [trfRate, setTrfRate] = useState("");
-  const [trfFee, setTrfFee] = useState("0");
+  const [trfFee, setTrfFee] = useState(requireBankCharges ? "" : "0");
   const [trfDesc, setTrfDesc] = useState("");
+
+  // Statement & Edit Account dialog
+  const [stmtAccountId, setStmtAccountId] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editName, setEditName] = useState("");
+  const [editType, setEditType] = useState<FinancialAccountType>("bank");
+  const [editDesc, setEditDesc] = useState("");
+  const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
+
+  const allowedTypes = getAvailableAccountTypesForCountry(countryCode, {
+    includeCrypto: !hideCrypto,
+  });
+  const selectedStmtAccount = accounts.find((a) => a.id === stmtAccountId) ?? null;
 
   // FX rate dialog
   const [fxOpen, setFxOpen] = useState(false);
@@ -193,6 +219,10 @@ export function AccountsClient({
 
   async function handleTransfer(e: React.FormEvent) {
     e.preventDefault();
+    if (requireBankCharges && trfFee.trim() === "") {
+      toast.error("Enter bank charges (use 0 if no fee applies).");
+      return;
+    }
     setBusy(true);
     try {
       const supabase = createClient();
@@ -203,7 +233,7 @@ export function AccountsClient({
         toLedgerAccountId: trfToId,
         amount: Number(trfAmount),
         exchangeRate: isCrossCurrency ? Number(trfRate) : null,
-        feeAmount: Number(trfFee || 0),
+        feeAmount: trfFee.trim() === "" ? (requireBankCharges ? null : 0) : Number(trfFee),
         txType: isCrossCurrency ? "fx_conversion" : "account_transfer",
         description: trfDesc || "Account transfer",
       });
@@ -211,11 +241,65 @@ export function AccountsClient({
       setTrfOpen(false);
       setTrfAmount("");
       setTrfRate("");
-      setTrfFee("0");
+      setTrfFee(requireBankCharges ? "" : "0");
       setTrfDesc("");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Transfer failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openEditSelectedAccount() {
+    if (!selectedStmtAccount) return;
+    setEditName(selectedStmtAccount.name);
+    setEditType(selectedStmtAccount.account_type);
+    setEditDesc(selectedStmtAccount.description ?? "");
+    setEditOpen(true);
+  }
+
+  async function handleSaveAccountEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedStmtAccount) return;
+    setBusy(true);
+    try {
+      const { error } = await createClient()
+        .from("financial_accounts")
+        .update({
+          name: editName.trim(),
+          account_type: selectedStmtAccount.is_cash_pool ? "cash_pool" : editType,
+          description: editDesc.trim() || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", selectedStmtAccount.id);
+      if (error) throw new Error(error.message);
+      toast.success("Account updated");
+      setEditOpen(false);
+      setStmtRefreshKey((k) => k + 1);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update account");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteSelectedAccount() {
+    if (!selectedStmtAccount) return;
+    setBusy(true);
+    try {
+      const engine = new FinancialEngine(createClient());
+      const outcome = await engine.deleteOrArchiveAccount(householdId, selectedStmtAccount.id);
+      toast.success(
+        outcome === "deleted"
+          ? "Account deleted"
+          : "Account archived (transaction history preserved)"
+      );
+      setStmtAccountId(null);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove account");
     } finally {
       setBusy(false);
     }
@@ -353,8 +437,19 @@ export function AccountsClient({
                       <Input type="number" step="any" min="0" required value={trfAmount} onChange={(e) => setTrfAmount(e.target.value)} />
                     </div>
                     <div className="space-y-1.5">
-                      <Label>Fee ({fromAccount?.currency ?? ""})</Label>
-                      <Input type="number" step="any" min="0" value={trfFee} onChange={(e) => setTrfFee(e.target.value)} />
+                      <Label>
+                        Bank Charges ({fromAccount?.currency ?? ""})
+                        {requireBankCharges ? <span className="text-destructive ml-1">*</span> : null}
+                      </Label>
+                      <Input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required={requireBankCharges}
+                        placeholder={requireBankCharges ? "Required (0 if none)" : "0"}
+                        value={trfFee}
+                        onChange={(e) => setTrfFee(e.target.value)}
+                      />
                     </div>
                   </div>
                   {isCrossCurrency ? (
@@ -415,11 +510,11 @@ export function AccountsClient({
                       >
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="bank">Bank Account</SelectItem>
-                          <SelectItem value="cash_in_hand">Cash in Hand</SelectItem>
-                          <SelectItem value="physical_savings">Physical Savings</SelectItem>
-                          <SelectItem value="crypto">Crypto Wallet</SelectItem>
-                          <SelectItem value="other">Other</SelectItem>
+                          {allowedTypes.map((t) => (
+                            <SelectItem key={t} value={t}>
+                              {ACCOUNT_TYPE_LABELS[t]}
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </div>
@@ -471,25 +566,29 @@ export function AccountsClient({
         <TabsList>
           <TabsTrigger value="fiat">
             <Landmark className="h-4 w-4 mr-1.5" />
-            Fiat Accounts ({fiatAccounts.length})
+            Accounts ({fiatAccounts.length})
           </TabsTrigger>
-          <TabsTrigger value="crypto">
-            <Coins className="h-4 w-4 mr-1.5" />
-            Crypto ({cryptoAccounts.length})
-          </TabsTrigger>
-          <TabsTrigger value="rates">
-            <ArrowLeftRight className="h-4 w-4 mr-1.5" />
-            FX Rates ({exchangeRates.length})
-          </TabsTrigger>
+          {!hideCrypto ? (
+            <TabsTrigger value="crypto">
+              <Coins className="h-4 w-4 mr-1.5" />
+              Crypto ({cryptoAccounts.length})
+            </TabsTrigger>
+          ) : null}
+          {!hideFx ? (
+            <TabsTrigger value="rates">
+              <ArrowLeftRight className="h-4 w-4 mr-1.5" />
+              FX Rates ({exchangeRates.length})
+            </TabsTrigger>
+          ) : null}
         </TabsList>
 
         <TabsContent value="fiat">
           <Card>
             <CardHeader>
-              <CardTitle>Fiat Bank, Cash &amp; Pool Accounts</CardTitle>
-              <CardDescription>Displayed in original currency alongside {baseCurrency} equivalent.</CardDescription>
+              <CardTitle>Accounts</CardTitle>
+              <CardDescription>Click any account to view its detailed statement, transactions, or edit/delete it.</CardDescription>
             </CardHeader>
-            <CardContent>
+            <CardContent className="overflow-x-auto">
               <Table>
                 <TableHeader>
                   <TableRow>
@@ -504,14 +603,18 @@ export function AccountsClient({
                   {fiatAccounts.length === 0 ? (
                     <TableRow>
                       <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
-                        No fiat accounts yet. Add your first bank or cash account.
+                        No accounts yet. Add your first bank, mobile money, or cash account.
                       </TableCell>
                     </TableRow>
                   ) : (
                     fiatAccounts.map((acc) => {
                       const conv = convertAmount(acc.balance, acc.currency, baseCurrency, exchangeRates);
                       return (
-                        <TableRow key={acc.id}>
+                        <TableRow
+                          key={acc.id}
+                          onClick={() => setStmtAccountId(acc.id)}
+                          className="cursor-pointer hover:bg-secondary/60 transition-colors"
+                        >
                           <TableCell className="font-medium">
                             <div className="flex items-center gap-2">
                               <Wallet className="h-4 w-4 text-primary shrink-0" />
@@ -585,7 +688,11 @@ export function AccountsClient({
                     </TableRow>
                   ) : (
                     cryptoAccounts.map((acc) => (
-                      <TableRow key={acc.id}>
+                      <TableRow
+                        key={acc.id}
+                        onClick={() => setStmtAccountId(acc.id)}
+                        className="cursor-pointer hover:bg-secondary/60 transition-colors"
+                      >
                         <TableCell className="font-medium">{acc.name}</TableCell>
                         <TableCell><Badge variant="outline">{acc.currency}</Badge></TableCell>
                         <TableCell className="text-right font-semibold tabular-nums">
@@ -691,6 +798,64 @@ export function AccountsClient({
           </Card>
         </TabsContent>
       </Tabs>
+
+      <EntityStatementDialog
+        open={Boolean(stmtAccountId)}
+        onOpenChange={(o) => {
+          if (!o) setStmtAccountId(null);
+        }}
+        householdId={householdId}
+        kind="account"
+        entityId={stmtAccountId}
+        refreshKey={stmtRefreshKey}
+        canEdit={canManageAccounts}
+        canDelete={canManageAccounts && !selectedStmtAccount?.is_cash_pool}
+        deleteLabel="Delete / Archive"
+        editLabel="Edit Account"
+        onEdit={openEditSelectedAccount}
+        onDelete={handleDeleteSelectedAccount}
+        deleteBusy={busy}
+      />
+
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Account</DialogTitle>
+            <DialogDescription>Update the display name, type, or description.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveAccountEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Account name</Label>
+              <Input required value={editName} onChange={(e) => setEditName(e.target.value)} />
+            </div>
+            {!selectedStmtAccount?.is_cash_pool ? (
+              <div className="space-y-1.5">
+                <Label>Account type</Label>
+                <Select value={editType} onValueChange={(v) => setEditType(v as FinancialAccountType)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {allowedTypes.map((t) => (
+                      <SelectItem key={t} value={t}>
+                        {ACCOUNT_TYPE_LABELS[t]}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : null}
+            <div className="space-y-1.5">
+              <Label>Description (optional)</Label>
+              <Input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Save Changes
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

@@ -17,6 +17,7 @@ const MIGRATION_FILES = [
   "0012_vellum_side_income_and_currencies.sql",
   "0013_per_household_licensing_and_custom_plans.sql",
   "0014_declared_cryptos_and_catalog.sql",
+  "0015_statements_account_types_visibility_and_fees.sql",
 ];
 
 export interface TestDb {

@@ -44,6 +44,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
+import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
 import { FIAT_CURRENCY_CODES, formatMoney } from "@/lib/finance/money";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 
@@ -125,6 +126,7 @@ interface CustodyClientProps {
   baseCurrency: string;
   currentUserId: string;
   canStartMission: boolean;
+  canManageEnvelopes?: boolean;
   canTransferCash: boolean;
   canSettleReimbursement: boolean;
   canSubmitReconciliation: boolean;
@@ -144,6 +146,7 @@ export function CustodyClient({
   baseCurrency,
   currentUserId,
   canStartMission,
+  canManageEnvelopes = false,
   canTransferCash,
   canSettleReimbursement,
   canSubmitReconciliation,
@@ -158,6 +161,66 @@ export function CustodyClient({
   discrepancies,
 }: CustodyClientProps) {
   const router = useRouter();
+  const [stmtMissionId, setStmtMissionId] = useState<string | null>(null);
+  const [editMisOpen, setEditMisOpen] = useState(false);
+  const [editMisPurpose, setEditMisPurpose] = useState("");
+  const [editMisDue, setEditMisDue] = useState("");
+  const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
+  const selectedStmtMission = missions.find((m) => m.id === stmtMissionId) ?? null;
+  const canModifySelectedMission = Boolean(
+    selectedStmtMission &&
+      (canManageEnvelopes || selectedStmtMission.custodian_user_id === currentUserId)
+  );
+  const canCancelSelectedMission = Boolean(
+    canModifySelectedMission &&
+      selectedStmtMission &&
+      Number(selectedStmtMission.amount_spent) === 0 &&
+      Number(selectedStmtMission.amount_returned) === 0 &&
+      Number(selectedStmtMission.amount_transferred_out) === 0
+  );
+
+  async function handleSaveMissionEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedStmtMission) return;
+    setBusy(true);
+    try {
+      const { error } = await createClient()
+        .from("spending_missions")
+        .update({
+          purpose: editMisPurpose.trim(),
+          expected_completion_date: editMisDue || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", selectedStmtMission.id);
+      if (error) throw new Error(error.message);
+      toast.success("Mission updated");
+      setEditMisOpen(false);
+      setStmtRefreshKey((k) => k + 1);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update mission");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleCancelMission() {
+    if (!selectedStmtMission) return;
+    setBusy(true);
+    try {
+      await new FinancialEngine(createClient()).cancelSpendingMission(
+        householdId,
+        selectedStmtMission.id
+      );
+      toast.success("Mission cancelled and cash returned to source envelope");
+      setStmtMissionId(null);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to cancel mission");
+    } finally {
+      setBusy(false);
+    }
+  }
   const [busy, setBusy] = useState(false);
 
   const memberName = (uid: string) =>
@@ -617,7 +680,11 @@ export function CustodyClient({
                         Number(m.amount_returned) -
                         Number(m.amount_transferred_out);
                       return (
-                        <TableRow key={m.id}>
+                        <TableRow
+                          key={m.id}
+                          onClick={() => setStmtMissionId(m.id)}
+                          className="cursor-pointer hover:bg-secondary/60 transition-colors"
+                        >
                           <TableCell>
                             <p className="font-medium">{m.purpose}</p>
                             <p className="text-xs text-muted-foreground">
@@ -637,7 +704,7 @@ export function CustodyClient({
                               {m.status.replace("_", " ")}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                             {rem > 0 ? (
                               <div className="flex justify-end gap-1.5">
                                 <Button
@@ -712,7 +779,7 @@ export function CustodyClient({
                               {t.status}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                             {t.status === "pending" ? (
                               <div className="flex justify-end gap-1.5">
                                 {isRecipient ? (
@@ -789,7 +856,7 @@ export function CustodyClient({
                               {r.status.replace(/_/g, " ")}
                             </Badge>
                           </TableCell>
-                          <TableCell className="text-right">
+                          <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                             {active && canSettleReimbursement ? (
                               <div className="flex justify-end gap-1.5">
                                 <Button size="sm" disabled={busy} onClick={() => handleSettleReimbursement(r.id)}>
@@ -1027,6 +1094,54 @@ export function CustodyClient({
               <Button type="submit" disabled={busy}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 Save Resolution
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <EntityStatementDialog
+        open={Boolean(stmtMissionId)}
+        onOpenChange={(o) => {
+          if (!o) setStmtMissionId(null);
+        }}
+        householdId={householdId}
+        kind="custody"
+        entityId={stmtMissionId}
+        refreshKey={stmtRefreshKey}
+        canEdit={canModifySelectedMission}
+        canDelete={canCancelSelectedMission}
+        editLabel="Edit Mission"
+        deleteLabel="Cancel & Return Cash"
+        onEdit={() => {
+          if (!selectedStmtMission) return;
+          setEditMisPurpose(selectedStmtMission.purpose);
+          setEditMisDue(selectedStmtMission.expected_completion_date ?? "");
+          setEditMisOpen(true);
+        }}
+        onDelete={handleCancelMission}
+        deleteBusy={busy}
+      />
+
+      <Dialog open={editMisOpen} onOpenChange={setEditMisOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Spending Mission</DialogTitle>
+            <DialogDescription>Update mission purpose or expected completion date.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveMissionEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Purpose</Label>
+              <Input required value={editMisPurpose} onChange={(e) => setEditMisPurpose(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Expected completion date</Label>
+              <Input type="date" value={editMisDue} onChange={(e) => setEditMisDue(e.target.value)} />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Save Changes
               </Button>
             </DialogFooter>
           </form>

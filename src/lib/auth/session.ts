@@ -7,6 +7,10 @@ import {
   type HouseholdModules,
 } from "@/lib/household/modules";
 import {
+  normalizeHiddenFeatures,
+  type HiddenFeatures,
+} from "@/lib/household/visibility";
+import {
   computeSubscriptionStatus,
   DEFAULT_PLANS,
   normalizePlanRow,
@@ -42,6 +46,10 @@ export interface AuthenticatedHouseholdContext {
   enabledModules: HouseholdModules;
   declaredCurrencies: string[];
   declaredCryptos: string[];
+  isSuperAdmin: boolean;
+  countryCode: string;
+  requireBankCharges: boolean;
+  hiddenFeatures: HiddenFeatures;
   subscription: ComputedSubscription;
   isFounder: boolean;
   userSettings: UserAppearanceSettings;
@@ -72,7 +80,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
       .maybeSingle(),
     supabase
       .from("household_members")
-      .select("id, household_id, user_id, role, status, permissions, households (*)")
+      .select("id, household_id, user_id, role, is_super_admin, status, permissions, households (*)")
       .eq("user_id", user.id)
       .eq("status", "active")
       .order("joined_at", { ascending: true }),
@@ -164,6 +172,12 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     ? household.declared_cryptos.map((c) => String(c).toUpperCase())
     : ["BTC", "ETH", "USDT"];
   const declaredCryptos = Array.from(new Set(rawCryptos));
+  const isSuperAdmin =
+    Boolean((selectedRow as { is_super_admin?: boolean }).is_super_admin) ||
+    household.created_by === user.id;
+  const countryCode = String(household.country_code ?? "TZ").toUpperCase();
+  const requireBankCharges = Boolean(household.require_bank_charges);
+  const hiddenFeatures = normalizeHiddenFeatures(household.hidden_features);
 
   return {
     user: {
@@ -180,6 +194,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
       household_id: selectedRow.household_id as string,
       user_id: selectedRow.user_id as string,
       role: selectedRow.role as HouseholdMembership["role"],
+      is_super_admin: isSuperAdmin,
       status: selectedRow.status as HouseholdMembership["status"],
       permissions: (selectedRow.permissions ?? {}) as Record<string, boolean>,
       household,
@@ -189,6 +204,10 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     enabledModules: normalizeHouseholdModules(household.enabled_modules),
     declaredCurrencies,
     declaredCryptos,
+    isSuperAdmin,
+    countryCode,
+    requireBankCharges,
+    hiddenFeatures,
     subscription,
     isFounder,
     userSettings,

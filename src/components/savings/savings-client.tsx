@@ -40,6 +40,7 @@ import {
 } from "@/components/ui/dialog";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
+import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
 import { CURRENCIES, FIAT_CURRENCY_CODES, formatMoney } from "@/lib/finance/money";
 import type { SavingsType } from "@/lib/finance/types";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
@@ -142,6 +143,67 @@ export function SavingsClient({
 
   // Decision comment map
   const [comments, setComments] = useState<Record<string, string>>({});
+
+  // Statement & Edit Savings dialog
+  const [stmtSavingsId, setStmtSavingsId] = useState<string | null>(null);
+  const [editSavOpen, setEditSavOpen] = useState(false);
+  const [editSavName, setEditSavName] = useState("");
+  const [editSavType, setEditSavType] = useState<SavingsType>("emergency");
+  const [editSavTarget, setEditSavTarget] = useState("");
+  const [editSavDate, setEditSavDate] = useState("");
+  const [editSavDesc, setEditSavDesc] = useState("");
+  const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
+  const selectedStmtSavings = savingsAccounts.find((s) => s.id === stmtSavingsId) ?? null;
+
+  async function handleSaveSavingsEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedStmtSavings) return;
+    setBusy(true);
+    try {
+      const { error } = await createClient()
+        .from("savings_accounts")
+        .update({
+          name: editSavName.trim(),
+          savings_type: editSavType,
+          target_amount: editSavTarget ? Number(editSavTarget) : null,
+          target_date: editSavDate || null,
+          description: editSavDesc.trim() || null,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", selectedStmtSavings.id);
+      if (error) throw new Error(error.message);
+      toast.success("Savings account updated");
+      setEditSavOpen(false);
+      setStmtRefreshKey((k) => k + 1);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update savings account");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteSavings() {
+    if (!selectedStmtSavings) return;
+    setBusy(true);
+    try {
+      const outcome = await new FinancialEngine(createClient()).deleteOrArchiveSavingsAccount(
+        householdId,
+        selectedStmtSavings.id
+      );
+      toast.success(
+        outcome === "deleted"
+          ? "Savings account deleted"
+          : "Savings account archived (history preserved)"
+      );
+      setStmtSavingsId(null);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove savings account");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleCreateSavings(e: React.FormEvent) {
     e.preventDefault();
@@ -385,7 +447,11 @@ export function SavingsClient({
             const sameCcyAccounts = fundingAccounts.filter((a) => a.currency === sav.currency);
 
             return (
-              <Card key={sav.id}>
+              <Card
+                key={sav.id}
+                onClick={() => setStmtSavingsId(sav.id)}
+                className="cursor-pointer hover:shadow-md transition-shadow"
+              >
                 <CardHeader className="pb-3">
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
@@ -424,7 +490,7 @@ export function SavingsClient({
                     ) : null}
                   </div>
 
-                  <div className="flex gap-2">
+                  <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                     <Button
                       size="sm"
                       className="flex-1"
@@ -552,7 +618,7 @@ export function SavingsClient({
                         }
                         className="min-h-[60px]"
                       />
-                      <div className="flex gap-2">
+                      <div className="flex gap-2" onClick={(e) => e.stopPropagation()}>
                         <Button size="sm" disabled={busy} onClick={() => handleDecision(req.id, "approved")}>
                           <CheckCircle2 className="h-4 w-4" />
                           Approve
@@ -666,6 +732,84 @@ export function SavingsClient({
               <Button type="submit" disabled={busy}>
                 {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
                 Submit Approval Request
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <EntityStatementDialog
+        open={Boolean(stmtSavingsId)}
+        onOpenChange={(o) => {
+          if (!o) setStmtSavingsId(null);
+        }}
+        householdId={householdId}
+        kind="savings"
+        entityId={stmtSavingsId}
+        refreshKey={stmtRefreshKey}
+        canEdit={canManageSavings}
+        canDelete={canManageSavings}
+        editLabel="Edit Savings"
+        deleteLabel="Delete / Archive"
+        onEdit={() => {
+          if (!selectedStmtSavings) return;
+          setEditSavName(selectedStmtSavings.name);
+          setEditSavType(selectedStmtSavings.savings_type);
+          setEditSavTarget(selectedStmtSavings.target_amount ?? "");
+          setEditSavDate(selectedStmtSavings.target_date ?? "");
+          setEditSavDesc(selectedStmtSavings.description ?? "");
+          setEditSavOpen(true);
+        }}
+        onDelete={handleDeleteSavings}
+        deleteBusy={busy}
+      />
+
+      <Dialog open={editSavOpen} onOpenChange={setEditSavOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Savings Account</DialogTitle>
+            <DialogDescription>Update name, category, target amount, or target date.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveSavingsEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Name</Label>
+              <Input required value={editSavName} onChange={(e) => setEditSavName(e.target.value)} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Category</Label>
+                <Select value={editSavType} onValueChange={(v) => setEditSavType(v as SavingsType)}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="emergency">Emergency</SelectItem>
+                    <SelectItem value="holiday">Holiday</SelectItem>
+                    <SelectItem value="education">Education</SelectItem>
+                    <SelectItem value="investment">Investment</SelectItem>
+                    <SelectItem value="retirement">Retirement</SelectItem>
+                    <SelectItem value="major_purchase">Major Purchase</SelectItem>
+                    <SelectItem value="fx_savings">FX Savings</SelectItem>
+                    <SelectItem value="physical_cash">Physical Cash</SelectItem>
+                    <SelectItem value="other">Other</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+              <div className="space-y-1.5">
+                <Label>Target amount</Label>
+                <Input type="number" step="any" min="0" value={editSavTarget} onChange={(e) => setEditSavTarget(e.target.value)} />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Target date</Label>
+              <Input type="date" value={editSavDate} onChange={(e) => setEditSavDate(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Description</Label>
+              <Input value={editSavDesc} onChange={(e) => setEditSavDesc(e.target.value)} />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Save Changes
               </Button>
             </DialogFooter>
           </form>

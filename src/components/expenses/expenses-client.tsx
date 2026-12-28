@@ -47,6 +47,7 @@ import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { CURRENCIES, formatBaseEquivalent, formatMoney } from "@/lib/finance/money";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
+import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
 import { formatDateTime } from "@/lib/utils";
 
 export interface ExpenseListItem {
@@ -57,6 +58,8 @@ export interface ExpenseListItem {
   merchant_name: string | null;
   category: string | null;
   amount: string;
+  fee_amount?: string;
+  purchased_by?: string;
   currency: string;
   payment_method: string;
   description: string;
@@ -80,7 +83,10 @@ interface ExpensesClientProps {
   baseCurrency: string;
   declaredCurrencies?: string[];
   liveRatesToBase?: Record<string, number>;
+  requireBankCharges?: boolean;
+  canManageHousehold?: boolean;
   canRecordExpense: boolean;
+  memberNames?: Record<string, string>;
   initialMissionId?: string | null;
   envelopes: Array<{ id: string; name: string; currency: string; balance: string }>;
   accounts: Array<{ ledger_account_id: string; name: string; currency: string; balance: string }>;
@@ -95,7 +101,10 @@ export function ExpensesClient({
   baseCurrency,
   declaredCurrencies,
   liveRatesToBase = {},
+  requireBankCharges = false,
+  canManageHousehold = false,
   canRecordExpense,
+  memberNames = {},
   initialMissionId,
   envelopes,
   accounts,
@@ -118,6 +127,18 @@ export function ExpensesClient({
   );
   const [envelopeId, setEnvelopeId] = useState(envelopes[0]?.id ?? "");
   const [missionId, setMissionId] = useState(initialMissionId ?? openMissions[0]?.id ?? "");
+  const [feeAmount, setFeeAmount] = useState(requireBankCharges ? "" : "0");
+  const [stmtExpId, setStmtExpId] = useState<string | null>(null);
+  const [editOpen, setEditOpen] = useState(false);
+  const [editDesc, setEditDesc] = useState("");
+  const [editMerchant, setEditMerchant] = useState("");
+  const [editCategory, setEditCategory] = useState("");
+  const [editMethod, setEditMethod] = useState("cash");
+  const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
+  const selectedStmtExp = expenses.find((e) => e.id === stmtExpId) ?? null;
+  const canModifySelectedExp = Boolean(
+    selectedStmtExp && (canManageHousehold || selectedStmtExp.purchased_by === userId)
+  );
   const [sourceAccountId, setSourceAccountId] = useState(accounts[0]?.ledger_account_id ?? "");
   const [amount, setAmount] = useState("");
   const [description, setDescription] = useState("");
@@ -258,6 +279,11 @@ export function ExpensesClient({
         }
       }
 
+      if (sourceMode === "account" && requireBankCharges && feeAmount.trim() === "") {
+        toast.error("Enter bank charges (use 0 if no fee applies).");
+        setBusy(false);
+        return;
+      }
       const engine = new FinancialEngine(supabase);
       const expenseId = await engine.recordExpense({
         householdId,
@@ -271,6 +297,14 @@ export function ExpensesClient({
         category: category || null,
         paymentMethod,
         receiptPath,
+        feeAmount:
+          sourceMode === "account"
+            ? feeAmount.trim() === ""
+              ? requireBankCharges
+                ? null
+                : 0
+              : Number(feeAmount)
+            : 0,
       });
 
       if (receiptPath) {
@@ -296,10 +330,62 @@ export function ExpensesClient({
       setDescription("");
       setMerchantName("");
       setCategory("");
+      setFeeAmount(requireBankCharges ? "" : "0");
       setReceiptFile(null);
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to record expense");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  function openEditSelectedExpense() {
+    if (!selectedStmtExp) return;
+    setEditDesc(selectedStmtExp.description);
+    setEditMerchant(selectedStmtExp.merchant_name ?? "");
+    setEditCategory(selectedStmtExp.category ?? "");
+    setEditMethod(selectedStmtExp.payment_method);
+    setEditOpen(true);
+  }
+
+  async function handleSaveExpenseEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedStmtExp) return;
+    setBusy(true);
+    try {
+      const { error } = await createClient()
+        .from("expenses")
+        .update({
+          description: editDesc.trim(),
+          merchant_name: editMerchant.trim() || null,
+          category: editCategory.trim() || null,
+          payment_method: editMethod,
+        })
+        .eq("id", selectedStmtExp.id);
+      if (error) throw new Error(error.message);
+      toast.success("Expense details updated");
+      setEditOpen(false);
+      setStmtRefreshKey((k) => k + 1);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update expense");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReverseSelectedExpense() {
+    if (!selectedStmtExp) return;
+    setBusy(true);
+    try {
+      const engine = new FinancialEngine(createClient());
+      await engine.deleteOrReverseExpense(householdId, selectedStmtExp.id);
+      toast.success("Expense reversed on the ledger (balances restored)");
+      setStmtExpId(null);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to reverse expense");
     } finally {
       setBusy(false);
     }
@@ -460,6 +546,24 @@ export function ExpensesClient({
                   </div>
                 </div>
 
+                {sourceMode === "account" ? (
+                  <div className="space-y-1.5">
+                    <Label>
+                      Bank Charges ({effectiveCurrency})
+                      {requireBankCharges ? <span className="text-destructive ml-1">*</span> : null}
+                    </Label>
+                    <Input
+                      type="number"
+                      step="any"
+                      min="0"
+                      required={requireBankCharges}
+                      placeholder={requireBankCharges ? "Required (0 if no fee applies)" : "0"}
+                      value={feeAmount}
+                      onChange={(e) => setFeeAmount(e.target.value)}
+                    />
+                  </div>
+                ) : null}
+
                 <div className="space-y-1.5">
                   <Label>Description</Label>
                   <Input required placeholder="Fresh vegetables & milk" value={description} onChange={(e) => setDescription(e.target.value)} />
@@ -548,16 +652,16 @@ export function ExpensesClient({
       <Card>
         <CardHeader>
           <CardTitle>Recorded Expenses ({filteredExpenses.length})</CardTitle>
-          <CardDescription>Immutable ledger-backed purchases</CardDescription>
+          <CardDescription>Click any row to view details, who paid, bank charges, edit, or reverse.</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Date</TableHead>
                 <TableHead>Description</TableHead>
+                <TableHead>Paid By</TableHead>
                 <TableHead>Envelope</TableHead>
-                <TableHead>Merchant</TableHead>
                 <TableHead>Flags</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
               </TableRow>
@@ -571,17 +675,31 @@ export function ExpensesClient({
                 </TableRow>
               ) : (
                 filteredExpenses.map((e) => (
-                  <TableRow key={e.id}>
+                  <TableRow
+                    key={e.id}
+                    onClick={() => setStmtExpId(e.id)}
+                    className="cursor-pointer hover:bg-secondary/60 transition-colors"
+                  >
                     <TableCell className="text-muted-foreground whitespace-nowrap">
                       {formatDateTime(e.occurred_at)}
                     </TableCell>
-                    <TableCell className="font-medium">{e.description}</TableCell>
+                    <TableCell>
+                      <p className="font-medium">{e.description}</p>
+                      {e.merchant_name ? (
+                        <p className="text-[11px] text-muted-foreground">{e.merchant_name}</p>
+                      ) : null}
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                      {(e.purchased_by && memberNames[e.purchased_by]) || "Member"}
+                    </TableCell>
                     <TableCell>{e.envelope_name ?? "—"}</TableCell>
-                    <TableCell className="text-muted-foreground">{e.merchant_name ?? "—"}</TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {e.is_wrong_envelope ? <Badge variant="warning">Reimbursed</Badge> : null}
                         {e.mission_id ? <Badge variant="info">Mission</Badge> : null}
+                        {Number(e.fee_amount ?? 0) > 0 ? (
+                          <Badge variant="outline">Fee {formatMoney(e.fee_amount, e.currency)}</Badge>
+                        ) : null}
                         {e.receipt_path ? (
                           <Badge variant="outline" className="gap-1">
                             <Paperclip className="h-3 w-3" /> Receipt
@@ -606,6 +724,69 @@ export function ExpensesClient({
           </Table>
         </CardContent>
       </Card>
+
+      <EntityStatementDialog
+        open={Boolean(stmtExpId)}
+        onOpenChange={(o) => {
+          if (!o) setStmtExpId(null);
+        }}
+        householdId={householdId}
+        kind="expense"
+        entityId={stmtExpId}
+        refreshKey={stmtRefreshKey}
+        canEdit={canModifySelectedExp}
+        canDelete={canModifySelectedExp}
+        editLabel="Edit Expense"
+        deleteLabel="Reverse Expense"
+        onEdit={openEditSelectedExpense}
+        onDelete={handleReverseSelectedExpense}
+        deleteBusy={busy}
+      />
+
+      <Dialog open={editOpen} onOpenChange={setEditOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Expense Details</DialogTitle>
+            <DialogDescription>
+              Amounts remain ledger-immutable; to change an amount, reverse this expense and re-record.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveExpenseEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Description</Label>
+              <Input required value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Merchant</Label>
+                <Input value={editMerchant} onChange={(e) => setEditMerchant(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Category</Label>
+                <Input value={editCategory} onChange={(e) => setEditCategory(e.target.value)} />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Payment method</Label>
+              <Select value={editMethod} onValueChange={setEditMethod}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cash">Cash</SelectItem>
+                  <SelectItem value="mobile_money">Mobile Money</SelectItem>
+                  <SelectItem value="card">Debit / Bank Card</SelectItem>
+                  <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Save Changes
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

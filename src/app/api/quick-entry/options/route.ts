@@ -39,7 +39,7 @@ export async function GET(request: Request) {
     const [hhRes, envRes, accRes, ratesRes, permExpRes, permIncRes] = await Promise.all([
       supabase
         .from("households")
-        .select("base_currency, declared_currencies")
+        .select("base_currency, declared_currencies, require_bank_charges")
         .eq("id", householdId)
         .single(),
       supabase
@@ -99,6 +99,7 @@ export async function GET(request: Request) {
     return NextResponse.json({
       baseCurrency,
       declaredCurrencies,
+      requireBankCharges: Boolean(hhRes.data?.require_bank_charges),
       canRecordExpense: Boolean(permExpRes.data),
       canRecordIncome: Boolean(permIncRes.data),
       liveRatesToBase: liveFx.ratesToBase,

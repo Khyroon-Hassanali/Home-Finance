@@ -405,7 +405,8 @@ export default async function DashboardPage() {
         ) : null}
       </div>
 
-      {Object.keys(cryptoSummary.cryptoByCurrency).length > 0 ? (
+      {!( !ctx.isSuperAdmin && ctx.hiddenFeatures.hide_crypto ) &&
+      Object.keys(cryptoSummary.cryptoByCurrency).length > 0 ? (
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="text-sm font-semibold">Crypto Holdings (Segregated)</CardTitle>

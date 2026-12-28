@@ -6,10 +6,12 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
+import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { formatMoney } from "@/lib/finance/money";
 import { calculateScheduledFunding } from "@/lib/finance/calculators";
-import type { PaymentInterval } from "@/lib/finance/types";
+import { EnvelopeDetailActions } from "@/components/envelopes/envelope-detail-actions";
+import type { EnvelopePriority, PaymentInterval } from "@/lib/finance/types";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 
 export default async function EnvelopeDetailPage({
@@ -39,7 +41,7 @@ export default async function EnvelopeDetailPage({
     ? String(rel[0]?.cached_balance ?? "0")
     : String(rel?.cached_balance ?? "0");
 
-  const [schedRes, cyclesRes, missionsRes, entriesRes] = await Promise.all([
+  const [schedRes, cyclesRes, missionsRes, entriesRes, membersRes] = await Promise.all([
     supabase
       .from("envelope_funding_schedules")
       .select("*")
@@ -57,11 +59,23 @@ export default async function EnvelopeDetailPage({
       .order("created_at", { ascending: false }),
     supabase
       .from("ledger_entries")
-      .select("id, direction, amount, currency, created_at, ledger_transactions(description, tx_type, occurred_at)")
+      .select("id, direction, amount, currency, created_at, ledger_transactions(description, tx_type, occurred_at, initiated_by, fee_amount)")
       .eq("ledger_account_id", env.ledger_account_id)
       .order("created_at", { ascending: false })
-      .limit(30),
+      .limit(50),
+    supabase
+      .from("household_members")
+      .select("user_id, profiles(full_name, email)")
+      .eq("household_id", ctx.household.id),
   ]);
+
+  const memberNames: Record<string, string> = {};
+  for (const m of membersRes.data ?? []) {
+    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
+      | { full_name?: string; email?: string }
+      | null;
+    memberNames[String(m.user_id)] = p?.full_name || p?.email?.split("@")[0] || "Member";
+  }
 
   const inCustody = (missionsRes.data ?? []).reduce((sum, m) => {
     const rem =
@@ -87,18 +101,33 @@ export default async function EnvelopeDetailPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-3">
-        <Button asChild variant="outline" size="icon">
-          <Link href="/envelopes">
-            <ArrowLeft className="h-4 w-4" />
-          </Link>
-        </Button>
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">{env.name as string}</h1>
-          <p className="text-sm text-muted-foreground capitalize">
-            {env.envelope_type as string} envelope · {env.priority as string} · {(env.rollover_rule as string).replace(/_/g, " ")}
-          </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex items-center gap-3">
+          <Button asChild variant="outline" size="icon">
+            <Link href="/envelopes">
+              <ArrowLeft className="h-4 w-4" />
+            </Link>
+          </Button>
+          <div>
+            <h1 className="text-2xl font-bold tracking-tight">{env.name as string}</h1>
+            <p className="text-sm text-muted-foreground capitalize">
+              {env.envelope_type as string} envelope · {env.priority as string} · {(env.rollover_rule as string).replace(/_/g, " ")}
+            </p>
+          </div>
         </div>
+        <EnvelopeDetailActions
+          householdId={ctx.household.id}
+          canManage={canPerform(ctx.membership, "manage_envelopes")}
+          envelope={{
+            id: String(env.id),
+            name: String(env.name),
+            description: (env.description as string | null) ?? null,
+            icon: String(env.icon ?? "wallet"),
+            color: String(env.color ?? "#0f766e"),
+            priority: env.priority as EnvelopePriority,
+            monthly_target: String(env.monthly_target ?? "0"),
+          }}
+        />
       </div>
 
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
@@ -203,6 +232,7 @@ export default async function EnvelopeDetailPage({
               <TableRow>
                 <TableHead>Date</TableHead>
                 <TableHead>Activity</TableHead>
+                <TableHead>Who Paid</TableHead>
                 <TableHead>Direction</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
               </TableRow>
@@ -210,7 +240,7 @@ export default async function EnvelopeDetailPage({
             <TableBody>
               {(entriesRes.data ?? []).length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={4} className="text-center text-muted-foreground py-6">
+                  <TableCell colSpan={5} className="text-center text-muted-foreground py-6">
                     No ledger entries yet for this envelope.
                   </TableCell>
                 </TableRow>
@@ -220,7 +250,13 @@ export default async function EnvelopeDetailPage({
                     Array.isArray(entry.ledger_transactions)
                       ? entry.ledger_transactions[0]
                       : entry.ledger_transactions
-                  ) as { description?: string; tx_type?: string; occurred_at?: string } | null;
+                  ) as {
+                    description?: string;
+                    tx_type?: string;
+                    occurred_at?: string;
+                    initiated_by?: string;
+                    fee_amount?: string | number;
+                  } | null;
                   return (
                     <TableRow key={entry.id as string}>
                       <TableCell className="text-muted-foreground whitespace-nowrap">
@@ -230,7 +266,13 @@ export default async function EnvelopeDetailPage({
                         <p className="font-medium">{tx?.description ?? "Entry"}</p>
                         <p className="text-xs text-muted-foreground capitalize">
                           {(tx?.tx_type ?? "").replace(/_/g, " ")}
+                          {Number(tx?.fee_amount ?? 0) > 0
+                            ? ` · Bank fee: ${formatMoney(tx?.fee_amount, entry.currency as string)}`
+                            : ""}
                         </p>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
+                        {(tx?.initiated_by && memberNames[tx.initiated_by]) || "System"}
                       </TableCell>
                       <TableCell>
                         <Badge variant={entry.direction === "debit" ? "success" : "secondary"}>

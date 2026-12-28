@@ -55,6 +55,10 @@ import {
   getBudgetSectionLabel,
   type HouseholdModules,
 } from "@/lib/household/modules";
+import {
+  DEFAULT_HIDDEN_FEATURES,
+  type HiddenFeatures,
+} from "@/lib/household/visibility";
 import type { SubscriptionStatus } from "@/lib/saas/plans";
 import { toast } from "sonner";
 
@@ -70,6 +74,8 @@ interface AppShellProps {
   userRole: HouseholdRole;
   unreadNotifications?: number;
   enabledModules?: HouseholdModules;
+  isSuperAdmin?: boolean;
+  hiddenFeatures?: HiddenFeatures;
   subscription?: {
     planName: string;
     effectiveStatus: SubscriptionStatus;
@@ -117,6 +123,8 @@ export function AppShell({
   userRole,
   unreadNotifications = 0,
   enabledModules = DEFAULT_HOUSEHOLD_MODULES,
+  isSuperAdmin = false,
+  hiddenFeatures = DEFAULT_HIDDEN_FEATURES,
   subscription,
   userSettings,
 }: AppShellProps) {
@@ -173,7 +181,11 @@ export function AppShell({
     }
   }
 
+  const hiddenSet = new Set(isSuperAdmin ? [] : hiddenFeatures.hidden_sections);
+
   const visibleNavItems = NAV_ITEMS.filter((item) => {
+    const sectionKey = item.href.replace(/^\//, "");
+    if (hiddenSet.has(sectionKey)) return false;
     if (item.href === "/envelopes") return enabledModules.envelopes || enabledModules.budgets;
     if (item.href === "/custody") return enabledModules.cash_custody || enabledModules.daily_reconciliation;
     if (item.href === "/savings") return enabledModules.savings_approvals;
@@ -186,6 +198,8 @@ export function AppShell({
   );
 
   const visibleMobileNav = MOBILE_NAV.filter((item) => {
+    const sectionKey = item.href.replace(/^\//, "");
+    if (hiddenSet.has(sectionKey)) return false;
     if (item.href === "/envelopes") return enabledModules.envelopes || enabledModules.budgets;
     if (item.href === "/custody") return enabledModules.cash_custody || enabledModules.daily_reconciliation;
     if (item.href === "/savings") return enabledModules.savings_approvals;

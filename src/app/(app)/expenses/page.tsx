@@ -17,7 +17,7 @@ export default async function ExpensesPage({
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [envRes, accRes, misRes, merchRes, expRes, ratesRes] = await Promise.all([
+  const [envRes, accRes, misRes, merchRes, expRes, ratesRes, membersRes] = await Promise.all([
     supabase
       .from("envelopes")
       .select("id, name, currency, ledger_accounts(cached_balance)")
@@ -50,7 +50,19 @@ export default async function ExpensesPage({
       .select("base_currency, quote_currency, rate, effective_at")
       .eq("household_id", hid)
       .order("effective_at", { ascending: false }),
+    supabase
+      .from("household_members")
+      .select("user_id, profiles(full_name, email)")
+      .eq("household_id", hid),
   ]);
+
+  const memberNames: Record<string, string> = {};
+  for (const m of membersRes.data ?? []) {
+    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
+      | { full_name?: string; email?: string }
+      | null;
+    memberNames[String(m.user_id)] = p?.full_name || p?.email?.split("@")[0] || "Member";
+  }
 
   const liveFx = await getLiveFxRates(ctx.household.base_currency, ratesRes.data ?? []);
 
@@ -86,7 +98,10 @@ export default async function ExpensesPage({
       baseCurrency={ctx.household.base_currency}
       declaredCurrencies={ctx.declaredCurrencies}
       liveRatesToBase={liveFx.ratesToBase}
+      requireBankCharges={ctx.requireBankCharges}
+      canManageHousehold={canPerform(ctx.membership, "manage_household")}
       canRecordExpense={canPerform(ctx.membership, "record_expense")}
+      memberNames={memberNames}
       initialMissionId={params.mission ?? null}
       envelopes={(envRes.data ?? []).map((e) => ({
         id: e.id as string,
@@ -110,6 +125,8 @@ export default async function ExpensesPage({
         merchant_name: (e.merchant_name as string | null) ?? null,
         category: (e.category as string | null) ?? null,
         amount: String(e.amount),
+        fee_amount: String(e.fee_amount ?? "0"),
+        purchased_by: String(e.purchased_by ?? ""),
         currency: e.currency as string,
         payment_method: e.payment_method as string,
         description: e.description as string,

@@ -33,6 +33,8 @@ export default async function AuthenticatedAppLayout({
       userRole={ctx.membership.role}
       unreadNotifications={count ?? 0}
       enabledModules={ctx.enabledModules}
+      isSuperAdmin={ctx.isSuperAdmin}
+      hiddenFeatures={ctx.hiddenFeatures}
       subscription={{
         planName: ctx.subscription.plan.name,
         effectiveStatus: ctx.subscription.effectiveStatus,

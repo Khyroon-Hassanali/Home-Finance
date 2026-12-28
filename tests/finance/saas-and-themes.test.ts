@@ -5,6 +5,7 @@ import {
   computeSubscriptionStatus,
   DEFAULT_PLANS,
 } from "@/lib/saas/plans";
+import { getAvailableAccountTypesForCountry } from "@/lib/finance/countries";
 import { getBudgetSectionLabel, normalizeHouseholdModules } from "@/lib/household/modules";
 import { formatBaseEquivalent } from "@/lib/finance/money";
 
@@ -962,5 +963,209 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
       now
     );
     expect(unlimitedSub.daysLeft).toBeNull();
+  });
+
+  it("supports country-aware account types, Super Admin RLS hiding, mandatory bank charges, and safe delete/archive/reverse RPCs", async () => {
+    const SA = "10000000-0000-4000-8000-0000000000d1";
+    const REG_ADMIN = "10000000-0000-4000-8000-0000000000d2";
+    await db.seedUser(SA, "Super Admin", "sa@example.com");
+    await db.seedUser(REG_ADMIN, "Regular Admin", "admin@example.com");
+
+    // Country capability checks
+    expect(getAvailableAccountTypesForCountry("TZ")).toContain("mobile_money");
+    expect(getAvailableAccountTypesForCountry("TZ")).toContain("topup_card");
+    expect(getAvailableAccountTypesForCountry("US")).not.toContain("mobile_money");
+    expect(getAvailableAccountTypesForCountry("US")).toContain("topup_card");
+    expect(getAvailableAccountTypesForCountry("ET")).toContain("mobile_money");
+    expect(getAvailableAccountTypesForCountry("ET")).not.toContain("topup_card");
+
+    const hhRes = await db.queryAsUser<{ id: string }>(
+      SA,
+      `SELECT public.rpc_create_household('Visibility & Fees Home', 'TZS', 1, 25) AS id`
+    );
+    const hh = hhRes.rows[0]!.id;
+
+    // Upgrade to family_plus so we have plenty of accounts/envelopes/users
+    await db.pg.query(
+      `UPDATE public.household_subscriptions SET plan_code = 'family_plus', status = 'active' WHERE household_id = $1`,
+      [hh]
+    );
+
+    // Add REG_ADMIN as regular 'owner' (Admin) — NOT super admin
+    await db.pg.query(
+      `INSERT INTO public.household_members (household_id, user_id, role, status, is_super_admin)
+       VALUES ($1, $2, 'owner', 'active', false)`,
+      [hh, REG_ADMIN]
+    );
+
+    // Create mobile_money, topup_card, crypto, and secret bank accounts
+    const momoId = (
+      await db.queryAsUser<{ id: string }>(
+        SA,
+        `SELECT public.rpc_create_financial_account($1, 'M-Pesa', 'mobile_money', 'TZS', 100000, NULL, NULL, 'v_momo') AS id`,
+        [hh]
+      )
+    ).rows[0]!.id;
+    const cardId = (
+      await db.queryAsUser<{ id: string }>(
+        SA,
+        `SELECT public.rpc_create_financial_account($1, 'Prepaid Card', 'topup_card', 'TZS', 0, NULL, NULL, 'v_card') AS id`,
+        [hh]
+      )
+    ).rows[0]!.id;
+    const cryptoId = (
+      await db.queryAsUser<{ id: string }>(
+        SA,
+        `SELECT public.rpc_create_financial_account($1, 'Cold BTC', 'crypto', 'BTC', 0.1, NULL, NULL, 'v_btc') AS id`,
+        [hh]
+      )
+    ).rows[0]!.id;
+    await db.queryAsUser(
+      SA,
+      `INSERT INTO public.exchange_rates (household_id, base_currency, quote_currency, rate, source)
+       VALUES ($1, 'USD', 'TZS', 2650, 'manual')`,
+      [hh]
+    );
+
+    // Super Admin hides M-Pesa, Crypto & FX
+    await db.queryAsUser(
+      SA,
+      `UPDATE public.financial_accounts SET is_hidden_by_super_admin = true WHERE id = $1`,
+      [momoId]
+    );
+    await db.queryAsUser(
+      SA,
+      `UPDATE public.households SET hidden_features = '{"hide_crypto": true, "hide_fx": true, "hidden_sections": ["reports"]}'::jsonb WHERE id = $1`,
+      [hh]
+    );
+
+    // Regular Admin CANNOT see hidden account, crypto account, or exchange rates
+    const regAccounts = await db.queryAsUser<{ id: string }>(
+      REG_ADMIN,
+      `SELECT id FROM public.financial_accounts WHERE household_id = $1`,
+      [hh]
+    );
+    const regIds = regAccounts.rows.map((r) => r.id);
+    expect(regIds).not.toContain(momoId);
+    expect(regIds).not.toContain(cryptoId);
+    expect(regIds).toContain(cardId);
+
+    const regRates = await db.queryAsUser(
+      REG_ADMIN,
+      `SELECT id FROM public.exchange_rates WHERE household_id = $1`,
+      [hh]
+    );
+    expect(regRates.rows).toHaveLength(0);
+
+    // Regular Admin CANNOT change hidden_features or is_hidden_by_super_admin
+    await expect(
+      db.queryAsUser(
+        REG_ADMIN,
+        `UPDATE public.households SET hidden_features = '{"hide_crypto": false, "hide_fx": false, "hidden_sections": []}'::jsonb WHERE id = $1`,
+        [hh]
+      )
+    ).rejects.toThrow(/Super Admin/i);
+    await expect(
+      db.queryAsUser(
+        SA,
+        `SELECT id FROM public.financial_accounts WHERE id = $1`,
+        [momoId]
+      )
+    ).resolves.toMatchObject({ rows: [{ id: momoId }] });
+
+    // Mandatory bank charges enforcement
+    await db.queryAsUser(
+      SA,
+      `UPDATE public.households SET require_bank_charges = true WHERE id = $1`,
+      [hh]
+    );
+
+    const momoLedger = (
+      await db.pg.query<{ ledger_account_id: string }>(
+        `SELECT ledger_account_id FROM public.financial_accounts WHERE id = $1`,
+        [momoId]
+      )
+    ).rows[0]!.ledger_account_id;
+    const cardLedger = (
+      await db.pg.query<{ ledger_account_id: string }>(
+        `SELECT ledger_account_id FROM public.financial_accounts WHERE id = $1`,
+        [cardId]
+      )
+    ).rows[0]!.ledger_account_id;
+
+    // NULL fee MUST fail on transfer when require_bank_charges = true
+    await expect(
+      db.queryAsUser(
+        SA,
+        `SELECT public.rpc_transfer_accounts($1, $2, $3, 10000, NULL, NULL, 'account_transfer', 'No fee passed', 'fee_bad_1')`,
+        [hh, momoLedger, cardLedger]
+      )
+    ).rejects.toThrow(/Bank charges are required/i);
+
+    // Explicit fee succeeds and posts balanced system_fee debit
+    await db.queryAsUser(
+      SA,
+      `SELECT public.rpc_transfer_accounts($1, $2, $3, 10000, NULL, 1000, 'account_transfer', 'Topup with fee', 'fee_ok_1')`,
+      [hh, momoLedger, cardLedger]
+    );
+
+    // NULL fee MUST fail on account expense when require_bank_charges = true
+    await expect(
+      db.queryAsUser(
+        SA,
+        `SELECT public.rpc_record_expense_v2($1, NULL, 2000, 'TZS', 'Card bill', NULL, $2, NULL, NULL, 'card', now(), NULL, 'efee_bad', NULL)`,
+        [hh, cardLedger]
+      )
+    ).rejects.toThrow(/Bank charges are required/i);
+
+    const expId = (
+      await db.queryAsUser<{ id: string }>(
+        SA,
+        `SELECT public.rpc_record_expense_v2($1, NULL, 2000, 'TZS', 'Card bill', NULL, $2, 'Vendor', 'Bills', 'card', now(), NULL, 'efee_ok', 500) AS id`,
+        [hh, cardLedger]
+      )
+    ).rows[0]!.id;
+
+    const expFeeRow = await db.pg.query<{ fee_amount: string }>(
+      `SELECT fee_amount FROM public.expenses WHERE id = $1`,
+      [expId]
+    );
+    expect(Number(expFeeRow.rows[0]?.fee_amount)).toBe(500);
+
+    // Global ledger balance remains ZERO
+    const inv = await db.pg.query<{ currency: string; net: string }>(
+      `SELECT currency, SUM(signed_amount) AS net FROM public.ledger_entries WHERE household_id = $1 GROUP BY currency`,
+      [hh]
+    );
+    for (const row of inv.rows) {
+      expect(Number(row.net)).toBe(0);
+    }
+
+    // Safe reverse expense + delete/archive RPCs
+    await db.queryAsUser(
+      SA,
+      `SELECT public.rpc_delete_or_reverse_expense($1, $2, 'Mistake')`,
+      [hh, expId]
+    );
+    const archivedAcc = await db.queryAsUser<{ outcome: string }>(
+      SA,
+      `SELECT public.rpc_delete_or_archive_account($1, $2) AS outcome`,
+      [hh, momoId]
+    );
+    expect(archivedAcc.rows[0]?.outcome).toBe("archived");
+
+    const emptyEnvId = (
+      await db.queryAsUser<{ id: string }>(
+        SA,
+        `SELECT public.rpc_create_envelope($1, 'Empty Temp', 'TZS', 'monthly', 'optional', 0) AS id`,
+        [hh]
+      )
+    ).rows[0]!.id;
+    const delEnv = await db.queryAsUser<{ outcome: string }>(
+      SA,
+      `SELECT public.rpc_delete_or_archive_envelope($1, $2) AS outcome`,
+      [hh, emptyEnvId]
+    );
+    expect(delEnv.rows[0]?.outcome).toBe("deleted");
   });
 });

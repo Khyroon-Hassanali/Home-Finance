@@ -63,6 +63,11 @@ export default async function AccountsPage() {
     <AccountsClient
       householdId={ctx.household.id}
       baseCurrency={ctx.household.base_currency}
+      countryCode={ctx.countryCode}
+      requireBankCharges={ctx.requireBankCharges}
+      isSuperAdmin={ctx.isSuperAdmin}
+      hideCrypto={!ctx.isSuperAdmin && ctx.hiddenFeatures.hide_crypto}
+      hideFx={!ctx.isSuperAdmin && ctx.hiddenFeatures.hide_fx}
       declaredCurrencies={ctx.declaredCurrencies}
       declaredCryptos={ctx.declaredCryptos}
       liveRatesToBase={liveFx.ratesToBase}

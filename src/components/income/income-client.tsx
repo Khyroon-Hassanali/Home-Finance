@@ -38,6 +38,7 @@ import {
 } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
+import { EntityStatementDialog, type StatementKind } from "@/components/finance/entity-statement-dialog";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import {
@@ -118,6 +119,85 @@ export function IncomeClient({
 
   // Shared household income dialog
   const [hhOpen, setHhOpen] = useState(false);
+
+  // Statement & Edit Side Income dialog
+  const [stmtKind, setStmtKind] = useState<StatementKind>("income_ledger");
+  const [stmtId, setStmtId] = useState<string | null>(null);
+  const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
+  const [editSideOpen, setEditSideOpen] = useState(false);
+  const [editSideSource, setEditSideSource] = useState("");
+  const [editSideAmount, setEditSideAmount] = useState("");
+  const [editSideCurrency, setEditSideCurrency] = useState(baseCurrency);
+  const [editSideFreq, setEditSideFreq] = useState("one_time");
+  const [editSideNotes, setEditSideNotes] = useState("");
+  const [editSideShared, setEditSideShared] = useState(false);
+
+  const selectedSide =
+    stmtKind === "side_income" && stmtId ? sideIncomes.find((s) => s.id === stmtId) ?? null : null;
+
+  function openEditSide(s: SideIncomeItem) {
+    setEditSideSource(s.source_name);
+    setEditSideAmount(String(s.amount));
+    setEditSideCurrency(s.currency);
+    setEditSideFreq(s.frequency);
+    setEditSideNotes(s.notes ?? "");
+    setEditSideShared(s.is_shared_with_household);
+    setEditSideOpen(true);
+  }
+
+  async function handleSaveSideEdit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!selectedSide) return;
+    setBusy(true);
+    try {
+      const { error } = await createClient()
+        .from("side_incomes")
+        .update({
+          source_name: editSideSource.trim(),
+          amount: Number(editSideAmount),
+          currency: editSideCurrency,
+          frequency: editSideFreq,
+          notes: editSideNotes.trim() || null,
+          is_shared_with_household: editSideShared,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", selectedSide.id);
+      if (error) throw new Error(error.message);
+      toast.success("Side income updated");
+      setEditSideOpen(false);
+      setStmtRefreshKey((k) => k + 1);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to update side income");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleDeleteFromStatement() {
+    if (!stmtId) return;
+    setBusy(true);
+    try {
+      if (stmtKind === "income_ledger") {
+        await new FinancialEngine(createClient()).reverseTransaction({
+          householdId,
+          transactionId: stmtId,
+          reason: "Income reversed from Income screen",
+        });
+        toast.success("Income reversed on the ledger");
+      } else {
+        const { error } = await createClient().from("side_incomes").delete().eq("id", stmtId);
+        if (error) throw new Error(error.message);
+        toast.success("Side income deleted");
+      }
+      setStmtId(null);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to remove entry");
+    } finally {
+      setBusy(false);
+    }
+  }
   const [hhDesc, setHhDesc] = useState("");
   const [hhAmount, setHhAmount] = useState("");
   const [hhCurrency, setHhCurrency] = useState(baseCurrency);
@@ -557,7 +637,14 @@ export function IncomeClient({
                   </TableHeader>
                   <TableBody>
                     {householdIncomes.map((inc) => (
-                      <TableRow key={`hh-${inc.id}`}>
+                      <TableRow
+                        key={`hh-${inc.id}`}
+                        onClick={() => {
+                          setStmtKind("income_ledger");
+                          setStmtId(inc.id);
+                        }}
+                        className="cursor-pointer hover:bg-secondary/60 transition-colors"
+                      >
                         <TableCell className="font-medium">{inc.description}</TableCell>
                         <TableCell><Badge variant="secondary">Ledger Income</Badge></TableCell>
                         <TableCell className="text-xs text-muted-foreground">
@@ -579,7 +666,14 @@ export function IncomeClient({
                       </TableRow>
                     ))}
                     {sharedSideIncomes.map((s) => (
-                      <TableRow key={`side-${s.id}`}>
+                      <TableRow
+                        key={`side-${s.id}`}
+                        onClick={() => {
+                          setStmtKind("side_income");
+                          setStmtId(s.id);
+                        }}
+                        className="cursor-pointer hover:bg-secondary/60 transition-colors"
+                      >
                         <TableCell>
                           <p className="font-medium">{s.source_name}</p>
                           {s.notes ? (
@@ -642,7 +736,14 @@ export function IncomeClient({
                   </TableHeader>
                   <TableBody>
                     {mySideIncomes.map((s) => (
-                      <TableRow key={s.id}>
+                      <TableRow
+                        key={s.id}
+                        onClick={() => {
+                          setStmtKind("side_income");
+                          setStmtId(s.id);
+                        }}
+                        className="cursor-pointer hover:bg-secondary/60 transition-colors"
+                      >
                         <TableCell>
                           <p className="font-medium">{s.source_name}</p>
                           {s.notes ? (
@@ -664,7 +765,7 @@ export function IncomeClient({
                             amountClassName="font-semibold"
                           />
                         </TableCell>
-                        <TableCell>
+                        <TableCell onClick={(e) => e.stopPropagation()}>
                           <div className="flex items-center gap-2">
                             <Switch
                               checked={s.is_shared_with_household}
@@ -675,7 +776,7 @@ export function IncomeClient({
                             </span>
                           </div>
                         </TableCell>
-                        <TableCell className="text-right">
+                        <TableCell className="text-right" onClick={(e) => e.stopPropagation()}>
                           <Button
                             type="button"
                             variant="ghost"
@@ -694,6 +795,87 @@ export function IncomeClient({
           </Card>
         </TabsContent>
       </Tabs>
+
+      <EntityStatementDialog
+        open={Boolean(stmtId)}
+        onOpenChange={(o) => {
+          if (!o) setStmtId(null);
+        }}
+        householdId={householdId}
+        kind={stmtKind}
+        entityId={stmtId}
+        refreshKey={stmtRefreshKey}
+        canEdit={Boolean(selectedSide && selectedSide.owner_user_id === currentUserId)}
+        canDelete={
+          stmtKind === "income_ledger"
+            ? canRecordHouseholdIncome
+            : Boolean(selectedSide && selectedSide.owner_user_id === currentUserId)
+        }
+        editLabel="Edit Side Income"
+        deleteLabel={stmtKind === "income_ledger" ? "Reverse Income" : "Delete"}
+        onEdit={() => {
+          if (selectedSide) openEditSide(selectedSide);
+        }}
+        onDelete={handleDeleteFromStatement}
+        deleteBusy={busy}
+      />
+
+      <Dialog open={editSideOpen} onOpenChange={setEditSideOpen}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Edit Side Income</DialogTitle>
+            <DialogDescription>Update source name, amount, currency, frequency, or visibility.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleSaveSideEdit} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Source name</Label>
+              <Input required value={editSideSource} onChange={(e) => setEditSideSource(e.target.value)} />
+            </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Amount</Label>
+                <Input type="number" step="any" min="0" required value={editSideAmount} onChange={(e) => setEditSideAmount(e.target.value)} />
+              </div>
+              <div className="space-y-1.5">
+                <Label>Currency</Label>
+                <Select value={editSideCurrency} onValueChange={setEditSideCurrency}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {declaredCurrencies.map((c) => (
+                      <SelectItem key={c} value={c}>{c}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Frequency</Label>
+              <Select value={editSideFreq} onValueChange={setEditSideFreq}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  {Object.entries(FREQUENCY_LABELS).map(([k, v]) => (
+                    <SelectItem key={k} value={k}>{v}</SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Notes (optional)</Label>
+              <Input value={editSideNotes} onChange={(e) => setEditSideNotes(e.target.value)} />
+            </div>
+            <div className="flex items-center justify-between rounded-lg border border-border p-3">
+              <span className="text-sm font-medium">Visible to household</span>
+              <Switch checked={editSideShared} onCheckedChange={setEditSideShared} />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Save Changes
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

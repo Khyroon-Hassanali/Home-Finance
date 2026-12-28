@@ -10,6 +10,7 @@ import {
   Coins,
   Copy,
   CreditCard,
+  EyeOff,
   Fingerprint,
   Home,
   Loader2,
@@ -53,6 +54,12 @@ import { CurrencyMultiSelect } from "@/components/settings/currency-multi-select
 import { BillingClient } from "@/components/billing/billing-client";
 import { createClient } from "@/lib/supabase/client";
 import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
+import { COUNTRIES, getCountryConfig } from "@/lib/finance/countries";
+import {
+  DEFAULT_HIDDEN_FEATURES,
+  HIDEABLE_SECTIONS,
+  type HiddenFeatures,
+} from "@/lib/household/visibility";
 import { ROLE_LABELS, type HouseholdRole } from "@/lib/auth/permissions";
 import type { ComputedSubscription, SubscriptionPlan } from "@/lib/saas/plans";
 import { formatShortDate } from "@/lib/utils";
@@ -134,6 +141,9 @@ interface SettingsClientProps {
     id: string;
     name: string;
     base_currency: string;
+    country_code?: string;
+    require_bank_charges?: boolean;
+    hidden_features?: HiddenFeatures;
     budget_start_day: number;
     expected_salary_day: number;
     shared_savings_approvals: number;
@@ -142,6 +152,14 @@ interface SettingsClientProps {
     declared_currencies?: string[];
     declared_cryptos?: string[];
   };
+  isSuperAdmin?: boolean;
+  superAdminAccounts?: Array<{
+    id: string;
+    name: string;
+    account_type: string;
+    currency: string;
+    is_hidden_by_super_admin: boolean;
+  }>;
   liveRatesToBase?: Record<string, number>;
   currentUserId: string;
   userProfile: {
@@ -167,6 +185,7 @@ type SettingsTabId =
   | "members"
   | "billing"
   | "appearance"
+  | "visibility"
   | "account";
 
 function normalizeTab(raw: string | null): SettingsTabId {
@@ -180,6 +199,8 @@ function normalizeTab(raw: string | null): SettingsTabId {
       return "billing";
     case "appearance":
       return "appearance";
+    case "visibility":
+      return "visibility";
     case "account":
     case "security":
       return "account";
@@ -191,6 +212,8 @@ function normalizeTab(raw: string | null): SettingsTabId {
 
 export function SettingsClient({
   household,
+  isSuperAdmin = false,
+  superAdminAccounts = [],
   liveRatesToBase = {},
   currentUserId,
   userProfile,
@@ -258,6 +281,18 @@ export function SettingsClient({
   const [declaredCryptos, setDeclaredCryptos] = useState<string[]>(
     household.declared_cryptos ?? ["BTC", "ETH", "USDT"]
   );
+  const [countryCode, setCountryCode] = useState(household.country_code ?? "TZ");
+  const [requireBankCharges, setRequireBankCharges] = useState(
+    Boolean(household.require_bank_charges)
+  );
+  const [hiddenFeatures, setHiddenFeatures] = useState<HiddenFeatures>(
+    household.hidden_features ?? { ...DEFAULT_HIDDEN_FEATURES }
+  );
+  const [acctHiddenMap, setAcctHiddenMap] = useState<Record<string, boolean>>(() =>
+    Object.fromEntries(superAdminAccounts.map((a) => [a.id, a.is_hidden_by_super_admin]))
+  );
+  const hideCryptoForViewer = !isSuperAdmin && Boolean(household.hidden_features?.hide_crypto);
+  const hideFxForViewer = !isSuperAdmin && Boolean(household.hidden_features?.hide_fx);
 
   // Account profile form
   const [profileName, setProfileName] = useState(userProfile.fullName);
@@ -299,6 +334,8 @@ export function SettingsClient({
         .from("households")
         .update({
           name: hhName.trim(),
+          country_code: countryCode,
+          require_bank_charges: requireBankCharges,
           budget_start_day: Number(startDay),
           expected_salary_day: Number(salaryDay),
           daily_reconciliation_time: reconTime,
@@ -313,6 +350,42 @@ export function SettingsClient({
       toast.error(err instanceof Error ? err.message : "Failed to save settings");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function saveVisibility(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const { error } = await createClient()
+        .from("households")
+        .update({
+          hidden_features: hiddenFeatures,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", household.id);
+      if (error) throw new Error(error.message);
+      toast.success("Visibility rules saved");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save visibility settings");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function toggleAccountHidden(accountId: string, hide: boolean) {
+    setAcctHiddenMap((prev) => ({ ...prev, [accountId]: hide }));
+    const { error } = await createClient()
+      .from("financial_accounts")
+      .update({ is_hidden_by_super_admin: hide, updated_at: new Date().toISOString() })
+      .eq("id", accountId);
+    if (error) {
+      setAcctHiddenMap((prev) => ({ ...prev, [accountId]: !hide }));
+      toast.error(error.message);
+    } else {
+      toast.success(hide ? "Account hidden from other users & admins" : "Account visible again");
+      router.refresh();
     }
   }
 
@@ -522,6 +595,11 @@ export function SettingsClient({
           <TabsTrigger value="appearance" className="shrink-0">
             <Palette className="h-4 w-4 mr-1.5" />Appearance
           </TabsTrigger>
+          {isSuperAdmin ? (
+            <TabsTrigger value="visibility" className="shrink-0">
+              <EyeOff className="h-4 w-4 mr-1.5" />Visibility
+            </TabsTrigger>
+          ) : null}
           <TabsTrigger value="account" className="shrink-0">
             <User className="h-4 w-4 mr-1.5" />Account
           </TabsTrigger>
@@ -574,6 +652,52 @@ export function SettingsClient({
                       value={reconTime}
                       onChange={(e) => setReconTime(e.target.value)}
                       disabled={!canManageHousehold}
+                    />
+                  </div>
+                </div>
+
+                {/* Country & Mandatory Bank Charges */}
+                <div className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
+                  <div className="space-y-1.5">
+                    <Label>Country</Label>
+                    <Select
+                      value={countryCode}
+                      onValueChange={setCountryCode}
+                      disabled={!canManageHousehold}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {COUNTRIES.map((c) => (
+                          <SelectItem key={c.code} value={c.code}>
+                            {c.name} ({c.code})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                    <div className="flex flex-wrap gap-1.5 pt-1">
+                      {getCountryConfig(countryCode).hasMobileMoney ? (
+                        <Badge variant="info" className="text-[10px]">Mobile Money enabled</Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] opacity-70">No Mobile Money</Badge>
+                      )}
+                      {getCountryConfig(countryCode).hasTopupCard ? (
+                        <Badge variant="info" className="text-[10px]">Topup Cards enabled</Badge>
+                      ) : (
+                        <Badge variant="outline" className="text-[10px] opacity-70">No Topup Cards</Badge>
+                      )}
+                    </div>
+                  </div>
+                  <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
+                    <div>
+                      <Label className="text-sm font-medium">Require bank charges on account payments &amp; withdrawals</Label>
+                      <p className="text-xs text-muted-foreground">
+                        Makes the Bank Charges field mandatory whenever money leaves an account (enter 0 if none).
+                      </p>
+                    </div>
+                    <Switch
+                      checked={requireBankCharges}
+                      disabled={!canManageHousehold}
+                      onCheckedChange={setRequireBankCharges}
                     />
                   </div>
                 </div>
@@ -681,30 +805,42 @@ export function SettingsClient({
                 </div>
 
                 <div className="rounded-xl border border-border bg-secondary/20 p-4 space-y-5">
-                  <CurrencyMultiSelect
-                    kind="fiat"
-                    label="Declared Foreign Currencies"
-                    description={`Search and tick additional fiat currencies your household uses for income and expenses. Live rates to ${baseCcy} appear automatically.`}
-                    selected={declaredCurrencies}
-                    onChange={setDeclaredCurrencies}
-                    lockedCodes={[baseCcy]}
-                    baseCurrency={baseCcy}
-                    liveRatesToBase={liveRatesToBase}
-                    disabled={!canManageHousehold}
-                    placeholder="Search & tick foreign currencies..."
-                  />
-
-                  <div className="border-t border-border/70 pt-5">
+                  {!hideFxForViewer ? (
                     <CurrencyMultiSelect
-                      kind="crypto"
-                      label="Declared Crypto Assets"
-                      description="Search and tick crypto assets (e.g. BTC, ETH, USDT, USDC, SOL) tracked strictly separately from fiat totals."
-                      selected={declaredCryptos}
-                      onChange={setDeclaredCryptos}
+                      kind="fiat"
+                      label="Declared Foreign Currencies"
+                      description={`Search and tick additional fiat currencies your household uses for income and expenses. Live rates to ${baseCcy} appear automatically.`}
+                      selected={declaredCurrencies}
+                      onChange={setDeclaredCurrencies}
+                      lockedCodes={[baseCcy]}
+                      baseCurrency={baseCcy}
+                      liveRatesToBase={liveRatesToBase}
                       disabled={!canManageHousehold}
-                      placeholder="Search & tick crypto assets..."
+                      placeholder="Search & tick foreign currencies..."
                     />
-                  </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground">
+                      Foreign currencies &amp; FX options are currently hidden by the Super Admin.
+                    </p>
+                  )}
+
+                  {!hideCryptoForViewer ? (
+                    <div className="border-t border-border/70 pt-5">
+                      <CurrencyMultiSelect
+                        kind="crypto"
+                        label="Declared Crypto Assets"
+                        description="Search and tick crypto assets (e.g. BTC, ETH, USDT, USDC, SOL) tracked strictly separately from fiat totals."
+                        selected={declaredCryptos}
+                        onChange={setDeclaredCryptos}
+                        disabled={!canManageHousehold}
+                        placeholder="Search & tick crypto assets..."
+                      />
+                    </div>
+                  ) : (
+                    <p className="text-xs text-muted-foreground border-t border-border/70 pt-4">
+                      Crypto options are currently hidden by the Super Admin.
+                    </p>
+                  )}
                 </div>
 
                 {canManageHousehold ? (
@@ -1087,6 +1223,138 @@ export function SettingsClient({
             </CardContent>
           </Card>
         </TabsContent>
+
+        {/* SUPER ADMIN VISIBILITY */}
+        {isSuperAdmin ? (
+          <TabsContent value="visibility" className="space-y-6">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <EyeOff className="h-4 w-4 text-primary" />
+                  Super Admin Visibility Controls
+                </CardTitle>
+                <CardDescription>
+                  Hide crypto, FX rates, navigation options, or individual accounts from all other
+                  users and regular admins. Enforced inside PostgreSQL Row Level Security.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={saveVisibility} className="space-y-6 max-w-2xl">
+                  <div className="space-y-3">
+                    <div className="flex items-center justify-between rounded-lg border border-border p-3.5">
+                      <div>
+                        <p className="text-sm font-medium">Hide Crypto from other users &amp; admins</p>
+                        <p className="text-xs text-muted-foreground">
+                          Blocks crypto wallets, holdings, and crypto currency pickers for non-Super Admins.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={hiddenFeatures.hide_crypto}
+                        onCheckedChange={(v) =>
+                          setHiddenFeatures((prev) => ({ ...prev, hide_crypto: v }))
+                        }
+                      />
+                    </div>
+
+                    <div className="flex items-center justify-between rounded-lg border border-border p-3.5">
+                      <div>
+                        <p className="text-sm font-medium">Hide FX &amp; Exchange Rates from other users &amp; admins</p>
+                        <p className="text-xs text-muted-foreground">
+                          Hides exchange rates tab and foreign currency declarations for non-Super Admins.
+                        </p>
+                      </div>
+                      <Switch
+                        checked={hiddenFeatures.hide_fx}
+                        onCheckedChange={(v) =>
+                          setHiddenFeatures((prev) => ({ ...prev, hide_fx: v }))
+                        }
+                      />
+                    </div>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    <Label className="text-sm font-semibold">Hide Navigation Sections</Label>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                      {HIDEABLE_SECTIONS.map((sec) => {
+                        const isHidden = hiddenFeatures.hidden_sections.includes(sec.key);
+                        const id = `hide-sec-${sec.key}`;
+                        return (
+                          <label
+                            key={sec.key}
+                            htmlFor={id}
+                            className={`flex items-start gap-2.5 rounded-lg border p-3 cursor-pointer transition-colors ${
+                              isHidden ? "border-warning/40 bg-warning/10" : "border-border bg-card"
+                            }`}
+                          >
+                            <Checkbox
+                              id={id}
+                              checked={isHidden}
+                              onCheckedChange={(val) => {
+                                setHiddenFeatures((prev) => ({
+                                  ...prev,
+                                  hidden_sections:
+                                    val === true
+                                      ? Array.from(new Set([...prev.hidden_sections, sec.key]))
+                                      : prev.hidden_sections.filter((k) => k !== sec.key),
+                                }));
+                              }}
+                              className="mt-0.5"
+                            />
+                            <div className="leading-tight">
+                              <p className="text-xs font-semibold">{sec.label}</p>
+                              <p className="text-[11px] text-muted-foreground">{sec.description}</p>
+                            </div>
+                          </label>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <Button type="submit" disabled={busy}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    Save Visibility Rules
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="text-base">Per-Account Visibility</CardTitle>
+                <CardDescription className="text-xs">
+                  Toggle individual accounts to hide them from other household users and admins via RLS.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {superAdminAccounts.map((acc) => {
+                  const isHidden = Boolean(acctHiddenMap[acc.id]);
+                  return (
+                    <div
+                      key={acc.id}
+                      className="flex items-center justify-between gap-3 rounded-lg border border-border px-3.5 py-2.5"
+                    >
+                      <div className="min-w-0">
+                        <p className="text-sm font-medium truncate">{acc.name}</p>
+                        <p className="text-[11px] text-muted-foreground capitalize">
+                          {acc.account_type.replace(/_/g, " ")} · {acc.currency}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-2 shrink-0">
+                        <span className="text-[11px] text-muted-foreground">
+                          {isHidden ? "Hidden" : "Visible"}
+                        </span>
+                        <Switch
+                          checked={isHidden}
+                          onCheckedChange={(v) => void toggleAccountHidden(acc.id, v)}
+                        />
+                      </div>
+                    </div>
+                  );
+                })}
+              </CardContent>
+            </Card>
+          </TabsContent>
+        ) : null}
 
         {/* 6. ACCOUNT & SECURITY */}
         <TabsContent value="account" className="space-y-6">

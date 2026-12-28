@@ -6,6 +6,8 @@ export type FinancialAccountType =
   | "cash_in_hand"
   | "cash_pool"
   | "physical_savings"
+  | "mobile_money"
+  | "topup_card"
   | "other"
   | "crypto";
 
@@ -100,6 +102,13 @@ export interface Household {
   enabled_modules?: HouseholdModules;
   declared_currencies?: string[];
   declared_cryptos?: string[];
+  country_code?: string;
+  require_bank_charges?: boolean;
+  hidden_features?: {
+    hide_crypto?: boolean;
+    hide_fx?: boolean;
+    hidden_sections?: string[];
+  };
   created_by: string;
   created_at: string;
 }
@@ -109,6 +118,7 @@ export interface HouseholdMembership {
   household_id: string;
   user_id: string;
   role: HouseholdRole;
+  is_super_admin?: boolean;
   status: "active" | "invited" | "suspended";
   permissions: Record<string, boolean>;
   household?: Household;

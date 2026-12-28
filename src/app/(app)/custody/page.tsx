@@ -92,6 +92,7 @@ export default async function CustodyPage() {
       baseCurrency={ctx.household.base_currency}
       currentUserId={ctx.user.id}
       canStartMission={canPerform(ctx.membership, "start_mission")}
+      canManageEnvelopes={canPerform(ctx.membership, "manage_envelopes")}
       canTransferCash={canPerform(ctx.membership, "transfer_cash")}
       canSettleReimbursement={canPerform(ctx.membership, "settle_reimbursement")}
       canSubmitReconciliation={canPerform(ctx.membership, "submit_reconciliation")}

@@ -27,11 +27,12 @@ export default async function SettingsPage() {
     requestsRes,
     vipRes,
     founderRequestsRes,
+    allAccountsRes,
   ] = await Promise.all([
     supabase
       .from("households")
       .select(
-        "id, name, base_currency, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules, declared_currencies, declared_cryptos"
+        "id, name, base_currency, country_code, require_bank_charges, hidden_features, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules, declared_currencies, declared_cryptos"
       )
       .eq("id", hid)
       .single(),
@@ -94,6 +95,14 @@ export default async function SettingsPage() {
     ctx.isFounder
       ? supabase.rpc("rpc_founder_list_upgrade_requests_v2")
       : Promise.resolve({ data: [], error: null }),
+    ctx.isSuperAdmin
+      ? supabase
+          .from("financial_accounts")
+          .select("id, name, account_type, currency, is_hidden_by_super_admin")
+          .eq("household_id", hid)
+          .eq("is_archived", false)
+          .order("name", { ascending: true })
+      : Promise.resolve({ data: [] }),
   ]);
 
   const liveFx = await getLiveFxRates(
@@ -133,6 +142,9 @@ export default async function SettingsPage() {
           id: hhRes.data?.id ?? hid,
           name: hhRes.data?.name ?? ctx.household.name,
           base_currency: hhRes.data?.base_currency ?? ctx.household.base_currency,
+          country_code: (hhRes.data?.country_code as string | undefined) ?? ctx.countryCode,
+          require_bank_charges: Boolean(hhRes.data?.require_bank_charges ?? ctx.requireBankCharges),
+          hidden_features: ctx.hiddenFeatures,
           budget_start_day: Number(hhRes.data?.budget_start_day ?? 1),
           expected_salary_day: Number(hhRes.data?.expected_salary_day ?? 25),
           shared_savings_approvals: Number(hhRes.data?.shared_savings_approvals ?? 2),
@@ -141,6 +153,14 @@ export default async function SettingsPage() {
           declared_currencies: ctx.declaredCurrencies,
           declared_cryptos: ctx.declaredCryptos,
         }}
+        isSuperAdmin={ctx.isSuperAdmin}
+        superAdminAccounts={(allAccountsRes.data ?? []).map((a) => ({
+          id: String(a.id),
+          name: String(a.name),
+          account_type: String(a.account_type),
+          currency: String(a.currency),
+          is_hidden_by_super_admin: Boolean(a.is_hidden_by_super_admin),
+        }))}
         liveRatesToBase={liveFx.ratesToBase}
         currentUserId={ctx.user.id}
         userProfile={{

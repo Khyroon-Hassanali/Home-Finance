@@ -32,6 +32,7 @@ import { CURRENCIES, formatMoney } from "@/lib/finance/money";
 interface QuickOptionsPayload {
   baseCurrency: string;
   declaredCurrencies: string[];
+  requireBankCharges?: boolean;
   canRecordExpense: boolean;
   canRecordIncome: boolean;
   liveRatesToBase: Record<string, number>;
@@ -79,6 +80,7 @@ export function QuickEntryDialog({
   const [expDesc, setExpDesc] = useState("");
   const [expMerchant, setExpMerchant] = useState("");
   const [expMethod, setExpMethod] = useState("cash");
+  const [expFee, setExpFee] = useState("");
 
   // Income form state
   const [incKind, setIncKind] = useState<"household" | "side">("household");
@@ -153,6 +155,12 @@ export function QuickEntryDialog({
 
     setBusy(true);
     try {
+      const requireFee = Boolean(options?.requireBankCharges);
+      if (expSourceMode === "account" && requireFee && expFee.trim() === "") {
+        toast.error("Enter bank charges (use 0 if no fee applies).");
+        setBusy(false);
+        return;
+      }
       const engine = new FinancialEngine(createClient());
       await engine.recordExpense({
         householdId,
@@ -163,11 +171,20 @@ export function QuickEntryDialog({
         description: expDesc.trim() || "Quick expense",
         merchantName: expMerchant.trim() || null,
         paymentMethod: expMethod,
+        feeAmount:
+          expSourceMode === "account"
+            ? expFee.trim() === ""
+              ? requireFee
+                ? null
+                : 0
+              : Number(expFee)
+            : 0,
       });
       toast.success("Expense recorded to ledger");
       setExpAmount("");
       setExpDesc("");
       setExpMerchant("");
+      setExpFee("");
       onOpenChange(false);
       router.refresh();
     } catch (err) {
@@ -382,6 +399,28 @@ export function QuickEntryDialog({
                         baseCurrency={effectiveBase}
                         ratesToBase={rates}
                         align="right"
+                      />
+                    </div>
+                  ) : null}
+
+                  {expSourceMode === "account" ? (
+                    <div className="space-y-1.5">
+                      <Label htmlFor="qe-exp-fee">
+                        Bank Charges ({activeExpCurrency})
+                        {options?.requireBankCharges ? (
+                          <span className="text-destructive ml-1">*</span>
+                        ) : null}
+                      </Label>
+                      <Input
+                        id="qe-exp-fee"
+                        type="number"
+                        inputMode="decimal"
+                        step="any"
+                        min="0"
+                        required={Boolean(options?.requireBankCharges)}
+                        placeholder={options?.requireBankCharges ? "Required (0 if none)" : "0"}
+                        value={expFee}
+                        onChange={(e) => setExpFee(e.target.value)}
                       />
                     </div>
                   ) : null}

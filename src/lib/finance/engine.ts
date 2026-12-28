@@ -18,6 +18,8 @@ const currencySchema = z.string().trim().min(2).max(10).transform((s) => s.toUpp
 export const createHouseholdSchema = z.object({
   name: z.string().trim().min(2, "Household name must be at least 2 characters").max(80),
   baseCurrency: currencySchema.default("TZS"),
+  countryCode: z.string().trim().min(2).max(4).optional(),
+  requireBankCharges: z.boolean().optional(),
   budgetStartDay: z.number().int().min(1).max(28).default(1),
   expectedSalaryDay: z.number().int().min(1).max(31).default(25),
   enabledModules: z
@@ -36,7 +38,16 @@ export const createHouseholdSchema = z.object({
 export const createAccountSchema = z.object({
   householdId: z.string().uuid(),
   name: z.string().trim().min(1, "Account name is required").max(80),
-  accountType: z.enum(["bank", "cash_in_hand", "cash_pool", "physical_savings", "other", "crypto"]),
+  accountType: z.enum([
+    "bank",
+    "cash_in_hand",
+    "cash_pool",
+    "physical_savings",
+    "mobile_money",
+    "topup_card",
+    "other",
+    "crypto",
+  ]),
   currency: currencySchema,
   openingBalance: nonNegativeAmountSchema.default(0),
   custodianUserId: z.string().uuid().nullable().optional(),
@@ -60,7 +71,7 @@ export const transferAccountsSchema = z.object({
   toLedgerAccountId: z.string().uuid(),
   amount: positiveAmountSchema,
   exchangeRate: z.number().finite().positive().nullable().optional(),
-  feeAmount: nonNegativeAmountSchema.default(0),
+  feeAmount: nonNegativeAmountSchema.nullable().optional(),
   txType: z
     .enum(["account_transfer", "bank_withdrawal", "fx_conversion", "envelope_transfer"])
     .default("account_transfer"),
@@ -81,11 +92,12 @@ export class FinancialEngine {
     });
     if (error) throw new Error(error.message);
     const householdId = id as string;
-    if (data.enabledModules) {
-      await this.client
-        .from("households")
-        .update({ enabled_modules: data.enabledModules })
-        .eq("id", householdId);
+    const patch: Record<string, unknown> = {};
+    if (data.enabledModules) patch.enabled_modules = data.enabledModules;
+    if (data.countryCode) patch.country_code = data.countryCode.toUpperCase();
+    if (data.requireBankCharges !== undefined) patch.require_bank_charges = data.requireBankCharges;
+    if (Object.keys(patch).length > 0) {
+      await this.client.from("households").update(patch).eq("id", householdId);
     }
     return householdId;
   }
@@ -136,7 +148,7 @@ export class FinancialEngine {
     toLedgerAccountId: string;
     amount: number;
     exchangeRate?: number | null;
-    feeAmount?: number;
+    feeAmount?: number | null;
     txType?: Extract<
       LedgerTxType,
       "account_transfer" | "bank_withdrawal" | "fx_conversion" | "envelope_transfer"
@@ -151,7 +163,7 @@ export class FinancialEngine {
       p_to_ledger_account_id: data.toLedgerAccountId,
       p_amount: data.amount,
       p_exchange_rate: data.exchangeRate ?? null,
-      p_fee_amount: data.feeAmount,
+      p_fee_amount: data.feeAmount === undefined ? 0 : data.feeAmount,
       p_tx_type: data.txType,
       p_description: data.description,
       p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("trf"),
@@ -361,6 +373,7 @@ export class FinancialEngine {
     occurredAt?: string;
     receiptPath?: string | null;
     idempotencyKey?: string;
+    feeAmount?: number | null;
   }): Promise<string> {
     const schema = z.object({
       householdId: z.string().uuid(),
@@ -376,9 +389,10 @@ export class FinancialEngine {
       occurredAt: z.string().optional(),
       receiptPath: z.string().max(500).nullable().optional(),
       idempotencyKey: z.string().optional(),
+      feeAmount: nonNegativeAmountSchema.nullable().optional(),
     });
     const data = schema.parse(input);
-    const { data: id, error } = await this.client.rpc("rpc_record_expense", {
+    const { data: id, error } = await this.client.rpc("rpc_record_expense_v2", {
       p_household_id: data.householdId,
       p_envelope_id: data.envelopeId,
       p_amount: data.amount,
@@ -392,9 +406,63 @@ export class FinancialEngine {
       p_occurred_at: data.occurredAt ?? new Date().toISOString(),
       p_receipt_path: data.receiptPath ?? null,
       p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("exp"),
+      p_fee_amount: data.feeAmount === undefined ? 0 : data.feeAmount,
     });
     if (error) throw new Error(error.message);
     return id as string;
+  }
+
+  async deleteOrArchiveAccount(householdId: string, accountId: string): Promise<"deleted" | "archived"> {
+    const { data, error } = await this.client.rpc("rpc_delete_or_archive_account", {
+      p_household_id: householdId,
+      p_account_id: accountId,
+    });
+    if (error) throw new Error(error.message);
+    return data === "deleted" ? "deleted" : "archived";
+  }
+
+  async deleteOrArchiveEnvelope(householdId: string, envelopeId: string): Promise<"deleted" | "archived"> {
+    const { data, error } = await this.client.rpc("rpc_delete_or_archive_envelope", {
+      p_household_id: householdId,
+      p_envelope_id: envelopeId,
+    });
+    if (error) throw new Error(error.message);
+    return data === "deleted" ? "deleted" : "archived";
+  }
+
+  async deleteOrArchiveSavingsAccount(
+    householdId: string,
+    savingsAccountId: string
+  ): Promise<"deleted" | "archived"> {
+    const { data, error } = await this.client.rpc("rpc_delete_or_archive_savings_account", {
+      p_household_id: householdId,
+      p_savings_account_id: savingsAccountId,
+    });
+    if (error) throw new Error(error.message);
+    return data === "deleted" ? "deleted" : "archived";
+  }
+
+  async deleteOrReverseExpense(
+    householdId: string,
+    expenseId: string,
+    reason?: string
+  ): Promise<string> {
+    const { data, error } = await this.client.rpc("rpc_delete_or_reverse_expense", {
+      p_household_id: householdId,
+      p_expense_id: expenseId,
+      p_reason: reason ?? "Expense removed by user",
+    });
+    if (error) throw new Error(error.message);
+    return data as string;
+  }
+
+  async cancelSpendingMission(householdId: string, missionId: string): Promise<string> {
+    const { data, error } = await this.client.rpc("rpc_cancel_spending_mission", {
+      p_household_id: householdId,
+      p_mission_id: missionId,
+    });
+    if (error) throw new Error(error.message);
+    return data as string;
   }
 
   async returnMissionCash(input: {

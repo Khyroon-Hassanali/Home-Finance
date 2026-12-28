@@ -11,12 +11,15 @@ import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
+import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { FIAT_CURRENCY_CODES, CURRENCIES } from "@/lib/finance/money";
+import { COUNTRIES, getCountryConfig, inferCountryFromCurrency } from "@/lib/finance/countries";
 import {
   DEFAULT_HOUSEHOLD_MODULES,
   HOUSEHOLD_MODULE_OPTIONS,
@@ -42,6 +45,8 @@ function OnboardingForm() {
   const [inviteToken, setInviteToken] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
   const [modules, setModules] = useState<HouseholdModules>({ ...DEFAULT_HOUSEHOLD_MODULES });
+  const [countryCode, setCountryCode] = useState("TZ");
+  const [requireBankCharges, setRequireBankCharges] = useState(false);
 
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -70,6 +75,8 @@ function OnboardingForm() {
       const householdId = await engine.createHousehold({
         name: values.name,
         baseCurrency: values.baseCurrency,
+        countryCode,
+        requireBankCharges,
         budgetStartDay: values.budgetStartDay,
         expectedSalaryDay: values.expectedSalaryDay,
         enabledModules: modules,
@@ -154,7 +161,10 @@ function OnboardingForm() {
                   <Label>Base currency</Label>
                   <Select
                     value={form.watch("baseCurrency")}
-                    onValueChange={(val) => form.setValue("baseCurrency", val)}
+                    onValueChange={(val) => {
+                      form.setValue("baseCurrency", val);
+                      setCountryCode(inferCountryFromCurrency(val));
+                    }}
                   >
                     <SelectTrigger>
                       <SelectValue />
@@ -189,6 +199,47 @@ function OnboardingForm() {
                     max={31}
                     {...form.register("expectedSalaryDay")}
                   />
+                </div>
+              </div>
+
+              {/* Country & Bank Charges */}
+              <div className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
+                <div className="space-y-1.5">
+                  <Label>Country</Label>
+                  <Select value={countryCode} onValueChange={setCountryCode}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {COUNTRIES.map((c) => (
+                        <SelectItem key={c.code} value={c.code}>
+                          {c.name} ({c.code})
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {getCountryConfig(countryCode).hasMobileMoney ? (
+                      <Badge variant="info" className="text-[10px]">Mobile Money enabled</Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] opacity-70">No Mobile Money</Badge>
+                    )}
+                    {getCountryConfig(countryCode).hasTopupCard ? (
+                      <Badge variant="info" className="text-[10px]">Topup Cards enabled</Badge>
+                    ) : (
+                      <Badge variant="outline" className="text-[10px] opacity-70">No Topup Cards</Badge>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-border/60">
+                  <div>
+                    <Label className="text-sm font-medium">Require bank charges on account payments</Label>
+                    <p className="text-xs text-muted-foreground">
+                      When enabled, removing money or paying from an account requires entering bank charges (0 if none).
+                    </p>
+                  </div>
+                  <Switch checked={requireBankCharges} onCheckedChange={setRequireBankCharges} />
                 </div>
               </div>
 
