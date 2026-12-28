@@ -1,15 +1,65 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import {
+  calculateCustomPlanPrice,
+  CUSTOM_PLAN_BOUNDS,
+  DEFAULT_PLANS,
+  normalizePlanRow,
+} from "@/lib/saas/plans";
 
-const checkoutSchema = z.object({
-  householdId: z.string().uuid(),
-  planCode: z.enum(["personal", "household", "family_plus"]),
-  billingInterval: z.enum(["monthly", "annual"]),
-  billingCurrency: z.enum(["USD", "TZS", "EUR", "GBP", "KES"]),
-  paymentMethodPreference: z.enum(["card", "mobile_money", "bank_transfer"]).default("card"),
-  notes: z.string().max(400).optional(),
-});
+const checkoutSchema = z
+  .object({
+    householdId: z.string().uuid(),
+    planCode: z.enum(["personal", "household", "family_plus", "custom"]),
+    billingInterval: z.enum(["monthly", "annual"]),
+    billingCurrency: z.enum(["USD", "TZS", "EUR", "GBP", "KES"]),
+    paymentMethodPreference: z.enum(["card", "mobile_money", "bank_transfer"]).default("card"),
+    notes: z.string().max(400).optional(),
+    customMembers: z.coerce
+      .number()
+      .int()
+      .min(CUSTOM_PLAN_BOUNDS.members.min)
+      .max(CUSTOM_PLAN_BOUNDS.members.max)
+      .optional(),
+    customAccounts: z.coerce
+      .number()
+      .int()
+      .min(CUSTOM_PLAN_BOUNDS.accounts.min)
+      .max(CUSTOM_PLAN_BOUNDS.accounts.max)
+      .optional(),
+    customEnvelopes: z.coerce
+      .number()
+      .int()
+      .min(CUSTOM_PLAN_BOUNDS.envelopes.min)
+      .max(CUSTOM_PLAN_BOUNDS.envelopes.max)
+      .optional(),
+  })
+  .superRefine((data, ctx) => {
+    if (data.planCode === "custom") {
+      if (data.customMembers == null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["customMembers"],
+          message: "Select the number of household users for your Custom plan.",
+        });
+      }
+      if (data.customAccounts == null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["customAccounts"],
+          message: "Select the number of financial accounts for your Custom plan.",
+        });
+      }
+      if (data.customEnvelopes == null) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["customEnvelopes"],
+          message: "Select the number of envelopes/budgets for your Custom plan.",
+        });
+      }
+    }
+  });
 
 function getStripePriceId(planCode: string, interval: string): string | null {
   const key = `STRIPE_PRICE_${planCode.toUpperCase()}_${interval.toUpperCase()}`;
@@ -34,6 +84,9 @@ export async function POST(request: Request) {
       billingCurrency,
       paymentMethodPreference,
       notes,
+      customMembers,
+      customAccounts,
+      customEnvelopes,
     } = parsed.data;
 
     const supabase = await createServerSupabaseClient();
@@ -57,11 +110,58 @@ export async function POST(request: Request) {
       );
     }
 
+    // Authoritative server-side price calculation (never trust client-supplied fees)
+    const customQuote =
+      planCode === "custom"
+        ? calculateCustomPlanPrice({
+            members: customMembers!,
+            accounts: customAccounts!,
+            envelopes: customEnvelopes!,
+          })
+        : null;
+
+    let quotedAmount = 0;
+    let usdAmountForStripe = 0;
+
+    if (customQuote) {
+      usdAmountForStripe =
+        billingInterval === "annual" ? customQuote.annualUsd : customQuote.monthlyUsd;
+      quotedAmount =
+        billingCurrency === "TZS"
+          ? billingInterval === "annual"
+            ? customQuote.annualTzs
+            : customQuote.monthlyTzs
+          : usdAmountForStripe;
+    } else {
+      const { data: planRow } = await supabase
+        .from("subscription_plans")
+        .select("*")
+        .eq("code", planCode)
+        .maybeSingle();
+
+      const resolvedPlan = planRow
+        ? normalizePlanRow(planRow as Record<string, unknown>)
+        : DEFAULT_PLANS.find((p) => p.code === planCode);
+
+      if (resolvedPlan) {
+        usdAmountForStripe =
+          billingInterval === "annual"
+            ? resolvedPlan.annual_price_usd
+            : resolvedPlan.monthly_price_usd;
+        quotedAmount =
+          billingCurrency === "TZS"
+            ? billingInterval === "annual"
+              ? resolvedPlan.annual_price_tzs
+              : resolvedPlan.monthly_price_tzs
+            : usdAmountForStripe;
+      }
+    }
+
     const stripeKey = process.env.STRIPE_SECRET_KEY;
-    const priceId = getStripePriceId(planCode, billingInterval);
+    const priceId = planCode !== "custom" ? getStripePriceId(planCode, billingInterval) : null;
 
     // If Stripe is configured and card payment selected, create a real Checkout Session
-    if (stripeKey && priceId && paymentMethodPreference === "card") {
+    if (stripeKey && paymentMethodPreference === "card" && (priceId || customQuote)) {
       const origin =
         process.env.NEXT_PUBLIC_APP_URL ??
         request.headers.get("origin") ??
@@ -75,8 +175,33 @@ export async function POST(request: Request) {
       if (user.email) {
         params.set("customer_email", user.email);
       }
-      params.set("line_items[0][price]", priceId);
-      params.set("line_items[0][quantity]", "1");
+
+      if (customQuote) {
+        params.set("line_items[0][price_data][currency]", "usd");
+        params.set(
+          "line_items[0][price_data][unit_amount]",
+          String(Math.round(usdAmountForStripe * 100))
+        );
+        params.set(
+          "line_items[0][price_data][recurring][interval]",
+          billingInterval === "annual" ? "year" : "month"
+        );
+        params.set(
+          "line_items[0][price_data][product_data][name]",
+          `Vellum Custom (${customQuote.members} Users, ${customQuote.accounts} Accounts, ${customQuote.envelopes} Envelopes)`
+        );
+        params.set("line_items[0][quantity]", "1");
+        params.set("metadata[custom_members]", String(customQuote.members));
+        params.set("metadata[custom_accounts]", String(customQuote.accounts));
+        params.set("metadata[custom_envelopes]", String(customQuote.envelopes));
+        params.set("subscription_data[metadata][custom_members]", String(customQuote.members));
+        params.set("subscription_data[metadata][custom_accounts]", String(customQuote.accounts));
+        params.set("subscription_data[metadata][custom_envelopes]", String(customQuote.envelopes));
+      } else if (priceId) {
+        params.set("line_items[0][price]", priceId);
+        params.set("line_items[0][quantity]", "1");
+      }
+
       params.set("metadata[household_id]", householdId);
       params.set("metadata[plan_code]", planCode);
       params.set("metadata[billing_interval]", billingInterval);
@@ -121,6 +246,10 @@ export async function POST(request: Request) {
         contact_email: user.email ?? "",
         notes: notes ?? null,
         status: "pending",
+        requested_members: customQuote?.members ?? null,
+        requested_accounts: customQuote?.accounts ?? null,
+        requested_envelopes: customQuote?.envelopes ?? null,
+        quoted_amount: quotedAmount,
       })
       .select("id")
       .single();
@@ -132,6 +261,7 @@ export async function POST(request: Request) {
     return NextResponse.json({
       mode: "request_logged",
       requestId: inserted.id,
+      quotedAmount,
       message:
         paymentMethodPreference === "mobile_money"
           ? "Mobile Money upgrade request logged. We will send payment instructions to your email shortly."

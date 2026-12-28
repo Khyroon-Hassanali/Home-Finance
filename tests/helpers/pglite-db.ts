@@ -15,6 +15,7 @@ const MIGRATION_FILES = [
   "0010_founder_billing_ops.sql",
   "0011_household_modules_and_plans.sql",
   "0012_vellum_side_income_and_currencies.sql",
+  "0013_per_household_licensing_and_custom_plans.sql",
 ];
 
 export interface TestDb {

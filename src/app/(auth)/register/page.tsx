@@ -26,8 +26,9 @@ type RegisterValues = z.infer<typeof registerSchema>;
 
 const PLAN_LABELS: Record<string, string> = {
   personal: "Starter",
-  household: "Household Pro",
-  family_plus: "Family & Global Plus",
+  household: "Pro",
+  family_plus: "Family",
+  custom: "Custom",
 };
 
 function RegisterForm() {
@@ -35,6 +36,13 @@ function RegisterForm() {
   const searchParams = useSearchParams();
   const prefillEmail = searchParams.get("email") ?? "";
   const selectedPlan = searchParams.get("plan");
+  const customUsers = searchParams.get("users");
+  const customAccounts = searchParams.get("accounts");
+  const customEnvelopes = searchParams.get("envelopes");
+  const customSummary =
+    selectedPlan === "custom" && customUsers && customAccounts && customEnvelopes
+      ? `${customUsers}u · ${customAccounts}a · ${customEnvelopes}e`
+      : null;
   const [serverError, setServerError] = useState<string | null>(null);
   const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
 
@@ -89,7 +97,10 @@ function RegisterForm() {
             <UserPlus className="h-5 w-5" />
           </div>
           {selectedPlan && PLAN_LABELS[selectedPlan] ? (
-            <Badge variant="secondary">Selected: {PLAN_LABELS[selectedPlan]}</Badge>
+            <Badge variant="secondary">
+              Selected: {PLAN_LABELS[selectedPlan]}
+              {customSummary ? ` (${customSummary})` : ""}
+            </Badge>
           ) : null}
         </div>
         <CardTitle className="text-xl">Create your account</CardTitle>

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { calculateCustomPlanPrice } from "@/lib/saas/plans";
 
 function verifyStripeSignature(payload: string, sigHeader: string, secret: string): boolean {
   const parts = sigHeader.split(",").reduce<Record<string, string[]>>((acc, item) => {
@@ -83,6 +84,15 @@ export async function POST(request: Request) {
       const billingInterval = metadata.billing_interval === "annual" ? "annual" : "monthly";
 
       if (householdId) {
+        const isCustom = planCode === "custom";
+        const customQuote = isCustom
+          ? calculateCustomPlanPrice({
+              members: Number(metadata.custom_members ?? 1),
+              accounts: Number(metadata.custom_accounts ?? 2),
+              envelopes: Number(metadata.custom_envelopes ?? 6),
+            })
+          : null;
+
         await supabase
           .from("household_subscriptions")
           .upsert(
@@ -97,6 +107,11 @@ export async function POST(request: Request) {
               provider_subscription_id: (obj.subscription as string | null) ?? null,
               current_period_start: new Date().toISOString(),
               cancel_at_period_end: false,
+              custom_max_members: customQuote?.members ?? null,
+              custom_max_accounts: customQuote?.accounts ?? null,
+              custom_max_envelopes: customQuote?.envelopes ?? null,
+              custom_monthly_price_usd: customQuote?.monthlyUsd ?? null,
+              custom_monthly_price_tzs: customQuote?.monthlyTzs ?? null,
               updated_at: new Date().toISOString(),
             },
             { onConflict: "household_id" }

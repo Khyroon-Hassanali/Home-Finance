@@ -52,18 +52,20 @@ export default async function PricingPage() {
             Pricing built for modern households
           </h1>
           <p className="text-muted-foreground">
-            Pick cash envelopes, category budgets, or both. Try Household Pro free for 14 days with
-            zero commitment — switch between USD and TZS, and save 17% on annual billing.
+            Choose Starter, Pro, Family, or build a Custom plan tailored to your exact users,
+            accounts, and envelopes. Every household workspace has its own independent subscription
+            license and starts with a 14-day free trial.
           </p>
         </div>
 
         <PricingGrid plans={plans} mode="public" />
 
         <div className="rounded-xl border border-border bg-secondary/40 p-6 text-center space-y-2 max-w-2xl mx-auto">
-          <p className="text-sm font-semibold">Need custom pricing for a large family or cooperative?</p>
+          <p className="text-sm font-semibold">One subscription license per household</p>
           <p className="text-xs text-muted-foreground">
-            Create an account and send a request directly from your Billing screen — we support card
-            billing and local East African Mobile Money activation.
+            Invited members share your household&apos;s subscription strictly inside that household.
+            Creating a separate household starts a new independent license — card and local East
+            African Mobile Money payments are supported from Billing.
           </p>
         </div>
       </main>

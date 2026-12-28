@@ -27,10 +27,12 @@ import { Label } from "@/components/ui/label";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { PricingGrid } from "@/components/marketing/pricing-grid";
-import type {
-  BillingInterval,
-  ComputedSubscription,
-  SubscriptionPlan,
+import {
+  formatMoneyAmount,
+  type BillingInterval,
+  type ComputedSubscription,
+  type CustomPlanSelection,
+  type SubscriptionPlan,
 } from "@/lib/saas/plans";
 import { formatShortDate } from "@/lib/utils";
 
@@ -43,6 +45,10 @@ interface UpgradeRequestItem {
   status: string;
   notes: string | null;
   created_at: string;
+  requested_members?: number | null;
+  requested_accounts?: number | null;
+  requested_envelopes?: number | null;
+  quoted_amount?: number | null;
 }
 
 interface UnlimitedAccountItem {
@@ -65,6 +71,10 @@ interface FounderUpgradeRequestItem {
   notes: string | null;
   status: string;
   created_at: string;
+  requested_members?: number | null;
+  requested_accounts?: number | null;
+  requested_envelopes?: number | null;
+  quoted_amount?: number | null;
 }
 
 interface BillingClientProps {
@@ -114,7 +124,8 @@ export function BillingClient({
   async function handleSelectPlan(
     plan: SubscriptionPlan,
     interval: BillingInterval,
-    currency: "USD" | "TZS"
+    currency: "USD" | "TZS",
+    customSelection?: CustomPlanSelection
   ) {
     if (!canManageHousehold) {
       toast.error("Only household owners can manage billing and upgrades.");
@@ -133,6 +144,13 @@ export function BillingClient({
           billingCurrency: currency,
           paymentMethodPreference: paymentPreference,
           notes: notes.trim() || undefined,
+          ...(customSelection
+            ? {
+                customMembers: customSelection.members,
+                customAccounts: customSelection.accounts,
+                customEnvelopes: customSelection.envelopes,
+              }
+            : {}),
         }),
       });
 
@@ -309,9 +327,9 @@ export function BillingClient({
               <div className="flex items-start gap-2.5 rounded-lg border border-success/25 bg-success/10 p-3 text-xs text-foreground">
                 <CheckCircle2 className="h-4 w-4 text-success shrink-0 mt-0.5" />
                 <span>
-                  <strong>Unlimited members, accounts, envelopes, and households</strong> — never
-                  expires. Everyone you invite into this household shares unlimited access
-                  automatically.
+                  <strong>Unlimited members, accounts, and envelopes inside this household</strong> —
+                  never expires. Invited members share access strictly within this household;
+                  creating a separate household requires its own subscription license.
                 </span>
               </div>
             ) : subscription.effectiveStatus === "trialing" ? (
@@ -442,9 +460,9 @@ export function BillingClient({
               Founder Unlimited Access Manager
             </CardTitle>
             <CardDescription className="text-xs">
-              Grant lifetime unlimited access to any email — including separate households they
-              create. Anyone you invite into your household already gets unlimited access
-              automatically.
+              Grant lifetime unlimited access to a specific email address. Note: members invited
+              into your household only share access within that household — creating a separate
+              household requires its own license unless that email is listed here.
             </CardDescription>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -566,7 +584,17 @@ export function BillingClient({
                         <p className="font-medium">{req.plan_name}</p>
                         <p className="text-muted-foreground capitalize">
                           {req.billing_interval} · {req.billing_currency}
+                          {req.quoted_amount != null &&
+                          (req.billing_currency === "USD" || req.billing_currency === "TZS")
+                            ? ` · ${formatMoneyAmount(req.quoted_amount, req.billing_currency)}`
+                            : ""}
                         </p>
+                        {req.plan_code === "custom" && req.requested_members != null ? (
+                          <p className="text-[11px] text-primary">
+                            {req.requested_members} users · {req.requested_accounts} accounts ·{" "}
+                            {req.requested_envelopes} envelopes
+                          </p>
+                        ) : null}
                       </TableCell>
                       <TableCell className="text-xs">
                         <p className="capitalize">{req.payment_method_preference.replace("_", " ")}</p>
@@ -675,9 +703,24 @@ export function BillingClient({
               <TableBody>
                 {upgradeRequests.map((req) => (
                   <TableRow key={req.id}>
-                    <TableCell className="font-medium capitalize">{req.plan_code.replace("_", " ")}</TableCell>
+                    <TableCell className="font-medium capitalize">
+                      <div>
+                        <span>{req.plan_code.replace("_", " ")}</span>
+                        {req.plan_code === "custom" && req.requested_members != null ? (
+                          <p className="text-[11px] font-normal text-muted-foreground">
+                            {req.requested_members} users · {req.requested_accounts} accounts ·{" "}
+                            {req.requested_envelopes} envelopes
+                          </p>
+                        ) : null}
+                      </div>
+                    </TableCell>
                     <TableCell className="capitalize">
-                      {req.billing_interval} ({req.billing_currency})
+                      {req.billing_interval} ({req.billing_currency}
+                      {req.quoted_amount != null &&
+                      (req.billing_currency === "USD" || req.billing_currency === "TZS")
+                        ? ` · ${formatMoneyAmount(req.quoted_amount, req.billing_currency)}`
+                        : ""}
+                      )
                     </TableCell>
                     <TableCell className="capitalize">
                       {req.payment_method_preference.replace("_", " ")}

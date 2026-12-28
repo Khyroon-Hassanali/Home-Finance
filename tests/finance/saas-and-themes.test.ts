@@ -1,6 +1,10 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createTestDb, type TestDb } from "../helpers/pglite-db";
-import { computeSubscriptionStatus, DEFAULT_PLANS } from "@/lib/saas/plans";
+import {
+  calculateCustomPlanPrice,
+  computeSubscriptionStatus,
+  DEFAULT_PLANS,
+} from "@/lib/saas/plans";
 import { getBudgetSectionLabel, normalizeHouseholdModules } from "@/lib/household/modules";
 import { formatBaseEquivalent } from "@/lib/finance/money";
 
@@ -34,15 +38,55 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     await db.close();
   });
 
-  it("seeds 3 active subscription plans readable publicly", async () => {
-    const res = await db.queryAsUser<{ code: string; max_members: number }>(
+  it("seeds 4 active subscription plans (Starter / Pro / Family / Custom) with 1 household per license", async () => {
+    const res = await db.queryAsUser<{
+      code: string;
+      name: string;
+      max_members: number;
+      max_accounts: number;
+      max_envelopes: number;
+      max_households: number;
+    }>(
       OWNER_A,
-      `SELECT code, max_members FROM public.subscription_plans ORDER BY sort_order ASC`
+      `SELECT code, name, max_members, max_accounts, max_envelopes, max_households
+       FROM public.subscription_plans
+       WHERE is_active = true
+       ORDER BY sort_order ASC`
     );
-    expect(res.rows.map((r) => r.code)).toEqual(["personal", "household", "family_plus"]);
-    expect(res.rows[0]?.max_members).toBe(1);
-    expect(res.rows[1]?.max_members).toBe(6);
-    expect(res.rows[2]?.max_members).toBe(15);
+    expect(res.rows).toEqual([
+      {
+        code: "personal",
+        name: "Starter",
+        max_members: 1,
+        max_accounts: 2,
+        max_envelopes: 6,
+        max_households: 1,
+      },
+      {
+        code: "household",
+        name: "Pro",
+        max_members: 3,
+        max_accounts: 5,
+        max_envelopes: 10,
+        max_households: 1,
+      },
+      {
+        code: "family_plus",
+        name: "Family",
+        max_members: 7,
+        max_accounts: 12,
+        max_envelopes: 20,
+        max_households: 1,
+      },
+      {
+        code: "custom",
+        name: "Custom",
+        max_members: 1,
+        max_accounts: 2,
+        max_envelopes: 6,
+        max_households: 1,
+      },
+    ]);
   });
 
   it("automatically provisions a 14-day Household Pro trial on household creation", async () => {
@@ -270,7 +314,63 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     expect(activePaid.isReadOnly).toBe(false);
   });
 
-  it("grants lifetime founder_unlimited plan to founder, invited users, and VIP grants", async () => {
+  it("enforces Starter account (2) and envelope (6) limits via DB triggers while exempting Monthly Cash Pool", async () => {
+    const STARTER_USER = "10000000-0000-4000-8000-0000000000c1";
+    await db.seedUser(STARTER_USER, "Starter User", "starter@example.com");
+
+    const sHhRes = await db.queryAsUser<{ id: string }>(
+      STARTER_USER,
+      `SELECT public.rpc_create_household('Starter Home', 'TZS', 1, 25) AS id`
+    );
+    const sHh = sHhRes.rows[0]!.id;
+
+    // Switch to Starter ('personal': 1 user, 2 accounts, 6 envelopes)
+    await db.pg.query(
+      `UPDATE public.household_subscriptions SET plan_code = 'personal', status = 'active' WHERE household_id = $1`,
+      [sHh]
+    );
+
+    // 2 non-cash-pool accounts succeed (Monthly Cash Pool doesn't count!)
+    await db.queryAsUser(
+      STARTER_USER,
+      `SELECT public.rpc_create_financial_account($1, 'Bank 1', 'bank', 'TZS', 1000, NULL, NULL, 'st_a1')`,
+      [sHh]
+    );
+    await db.queryAsUser(
+      STARTER_USER,
+      `SELECT public.rpc_create_financial_account($1, 'Cash 1', 'cash_in_hand', 'TZS', 500, NULL, NULL, 'st_a2')`,
+      [sHh]
+    );
+
+    // 3rd non-cash-pool account is rejected
+    await expect(
+      db.queryAsUser(
+        STARTER_USER,
+        `SELECT public.rpc_create_financial_account($1, 'Bank 2', 'bank', 'TZS', 0, NULL, NULL, 'st_a3')`,
+        [sHh]
+      )
+    ).rejects.toThrow(/Account limit \(2\) reached/i);
+
+    // 6 envelopes succeed
+    for (let i = 1; i <= 6; i++) {
+      await db.queryAsUser(
+        STARTER_USER,
+        `SELECT public.rpc_create_envelope($1, $2, 'TZS', 'monthly', 'essential', 1000)`,
+        [sHh, `Env ${i}`]
+      );
+    }
+
+    // 7th envelope is rejected
+    await expect(
+      db.queryAsUser(
+        STARTER_USER,
+        `SELECT public.rpc_create_envelope($1, 'Env 7', 'TZS', 'monthly', 'essential', 1000)`,
+        [sHh]
+      )
+    ).rejects.toThrow(/Envelope limit \(6\) reached/i);
+  });
+
+  it("grants founder_unlimited to founder/VIP only and NEVER to invited users creating separate households", async () => {
     const FOUNDER_ID = "10000000-0000-4000-8000-0000000000f1";
     const INVITED_ID = "10000000-0000-4000-8000-0000000000f2";
     const VIP_ID = "10000000-0000-4000-8000-0000000000f3";
@@ -322,7 +422,8 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
       );
     }
 
-    // Invite INVITED_ID and accept; their OWN new household also gets founder_unlimited
+    // Invite INVITED_ID and accept; they share founder's household,
+    // BUT creating their OWN separate household requires a new license (starts trialing on 'household')!
     const invRow = await db.queryAsUser<{ token: string }>(
       FOUNDER_ID,
       `INSERT INTO public.household_invitations (household_id, email, role, invited_by)
@@ -344,8 +445,8 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
       `SELECT plan_code, status FROM public.household_subscriptions WHERE household_id = $1`,
       [invHhRes.rows[0]!.id]
     );
-    expect(invSub.rows[0]?.plan_code).toBe("founder_unlimited");
-    expect(invSub.rows[0]?.status).toBe("active");
+    expect(invSub.rows[0]?.plan_code).toBe("household");
+    expect(invSub.rows[0]?.status).toBe("trialing");
 
     // Non-founder cannot call rpc_manage_unlimited_account
     await expect(
@@ -453,6 +554,171 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     expect(upgradedSub.rows[0]?.status).toBe("active");
     expect(upgradedSub.rows[0]?.billing_interval).toBe("annual");
     expect(upgradedSub.rows[0]?.has_end_date).toBe(true);
+
+    // Paid subscriber (OWNER_A on active family_plus) creating a second household starts a SEPARATE license
+    const secondHhRes = await db.queryAsUser<{ id: string }>(
+      OWNER_A,
+      `SELECT public.rpc_create_household('Amina Second Home', 'TZS', 1, 25) AS id`
+    );
+    const secondSub = await db.queryAsUser<{ plan_code: string; status: string }>(
+      OWNER_A,
+      `SELECT plan_code, status FROM public.household_subscriptions WHERE household_id = $1`,
+      [secondHhRes.rows[0]!.id]
+    );
+    expect(secondSub.rows[0]?.plan_code).toBe("household");
+    expect(secondSub.rows[0]?.status).toBe("trialing");
+  });
+
+  it("calculates Custom plan fees accurately and enforces founder-activated custom quotas", async () => {
+    const FOUNDER_ID = "10000000-0000-4000-8000-0000000000f1";
+
+    // Unit checks on calculator
+    const starterSized = calculateCustomPlanPrice({ members: 1, accounts: 2, envelopes: 6 });
+    expect(starterSized.monthlyUsd).toBe(5.2);
+    expect(starterSized.suggestedFixedPlanCode).toBe("personal");
+
+    const customQuote = calculateCustomPlanPrice({ members: 5, accounts: 8, envelopes: 15 });
+    // USD: 2 + 7.5 + 3.2 + 2.25 = 14.95/mo, 149.5/yr
+    expect(customQuote.monthlyUsd).toBe(14.95);
+    expect(customQuote.annualUsd).toBe(149.5);
+    // TZS: 3500 + 12500 + 6000 + 4500 = 26500/mo, 265000/yr
+    expect(customQuote.monthlyTzs).toBe(26500);
+    expect(customQuote.annualTzs).toBe(265000);
+    // $14.95 < Family ($16.99), so custom is genuinely cheaper than Family here
+    expect(customQuote.suggestedFixedPlanCode).toBeNull();
+
+    const familySized = calculateCustomPlanPrice({ members: 6, accounts: 10, envelopes: 18 });
+    // USD: 2 + 9 + 4 + 2.7 = 17.70 > Family ($16.99)
+    expect(familySized.monthlyUsd).toBe(17.7);
+    expect(familySized.suggestedFixedPlanCode).toBe("family_plus");
+
+    const largeQuote = calculateCustomPlanPrice({ members: 10, accounts: 15, envelopes: 30 });
+    expect(largeQuote.monthlyUsd).toBe(27.5);
+    expect(largeQuote.annualUsd).toBe(275);
+    expect(largeQuote.suggestedFixedPlanCode).toBeNull();
+
+    // Clamping bounds check
+    const clamped = calculateCustomPlanPrice({ members: 0, accounts: 999, envelopes: 999 });
+    expect(clamped.members).toBe(1);
+    expect(clamped.accounts).toBe(100);
+    expect(clamped.envelopes).toBe(200);
+
+    // computeSubscriptionStatus merges custom overrides
+    const customPlanDef = DEFAULT_PLANS.find((p) => p.code === "custom")!;
+    const computedCustom = computeSubscriptionStatus(
+      {
+        id: "cs1",
+        household_id: hhB,
+        plan_code: "custom",
+        status: "active",
+        billing_interval: "monthly",
+        billing_currency: "USD",
+        trial_starts_at: "2026-12-01T00:00:00Z",
+        trial_ends_at: "2026-12-15T00:00:00Z",
+        current_period_start: "2026-12-20T00:00:00Z",
+        current_period_end: "2027-01-20T00:00:00Z",
+        cancel_at_period_end: false,
+        provider: "manual",
+        provider_customer_id: null,
+        provider_subscription_id: null,
+        custom_max_members: 5,
+        custom_max_accounts: 8,
+        custom_max_envelopes: 15,
+        custom_monthly_price_usd: 14.95,
+        custom_monthly_price_tzs: 26500,
+      },
+      customPlanDef
+    );
+    expect(computedCustom.plan.max_members).toBe(5);
+    expect(computedCustom.plan.max_accounts).toBe(8);
+    expect(computedCustom.plan.max_envelopes).toBe(15);
+    expect(computedCustom.plan.monthly_price_usd).toBe(14.95);
+
+    // End-to-end DB flow: OWNER_B submits a custom upgrade request (5 users, 8 accounts, 15 envelopes)
+    const reqIns = await db.queryAsUser<{ id: string }>(
+      OWNER_B,
+      `INSERT INTO public.billing_upgrade_requests
+         (household_id, requested_by, plan_code, billing_interval, billing_currency,
+          payment_method_preference, contact_email, requested_members, requested_accounts,
+          requested_envelopes, quoted_amount)
+       VALUES ($1, $2, 'custom', 'annual', 'USD', 'card', 'brian@example.com', 5, 8, 15, 149.50)
+       RETURNING id`,
+      [hhB, OWNER_B]
+    );
+    const customReqId = reqIns.rows[0]!.id;
+
+    // Founder lists via v2 RPC and sees custom specs
+    const v2List = await db.queryAsUser<{
+      id: string;
+      requested_members: number;
+      requested_accounts: number;
+      requested_envelopes: number;
+      quoted_amount: string;
+    }>(FOUNDER_ID, `SELECT * FROM public.rpc_founder_list_upgrade_requests_v2()`);
+    const found = v2List.rows.find((r) => r.id === customReqId);
+    expect(found?.requested_members).toBe(5);
+    expect(found?.requested_accounts).toBe(8);
+    expect(found?.requested_envelopes).toBe(15);
+    expect(Number(found?.quoted_amount)).toBe(149.5);
+
+    // Founder activates custom request
+    await db.queryAsUser(
+      FOUNDER_ID,
+      `SELECT public.rpc_founder_decide_upgrade_request($1, 'activate')`,
+      [customReqId]
+    );
+
+    const activeCustom = await db.queryAsUser<{
+      plan_code: string;
+      custom_max_members: number;
+      custom_max_accounts: number;
+      custom_max_envelopes: number;
+      custom_monthly_price_usd: string;
+      custom_monthly_price_tzs: string;
+    }>(
+      OWNER_B,
+      `SELECT plan_code, custom_max_members, custom_max_accounts, custom_max_envelopes,
+              custom_monthly_price_usd, custom_monthly_price_tzs
+       FROM public.household_subscriptions WHERE household_id = $1`,
+      [hhB]
+    );
+    expect(activeCustom.rows[0]?.plan_code).toBe("custom");
+    expect(activeCustom.rows[0]?.custom_max_members).toBe(5);
+    expect(activeCustom.rows[0]?.custom_max_accounts).toBe(8);
+    expect(activeCustom.rows[0]?.custom_max_envelopes).toBe(15);
+    expect(Number(activeCustom.rows[0]?.custom_monthly_price_usd)).toBe(14.95);
+    expect(Number(activeCustom.rows[0]?.custom_monthly_price_tzs)).toBe(26500);
+
+    // Household B can now create 8 accounts and 15 envelopes up to its custom cap
+    for (let i = 1; i <= 8; i++) {
+      await db.queryAsUser(
+        OWNER_B,
+        `SELECT public.rpc_create_financial_account($1, $2, 'bank', 'USD', 0, NULL, NULL, $3)`,
+        [hhB, `Custom Bank ${i}`, `cb_${i}`]
+      );
+    }
+    await expect(
+      db.queryAsUser(
+        OWNER_B,
+        `SELECT public.rpc_create_financial_account($1, 'Custom Bank 9', 'bank', 'USD', 0, NULL, NULL, 'cb_9')`,
+        [hhB]
+      )
+    ).rejects.toThrow(/Account limit \(8\) reached/i);
+
+    for (let i = 1; i <= 15; i++) {
+      await db.queryAsUser(
+        OWNER_B,
+        `SELECT public.rpc_create_envelope($1, $2, 'USD', 'monthly', 'essential', 100)`,
+        [hhB, `Custom Env ${i}`]
+      );
+    }
+    await expect(
+      db.queryAsUser(
+        OWNER_B,
+        `SELECT public.rpc_create_envelope($1, 'Custom Env 16', 'USD', 'monthly', 'essential', 100)`,
+        [hhB]
+      )
+    ).rejects.toThrow(/Envelope limit \(15\) reached/i);
   });
 
   it("supports customizable checkbox household modules with RLS isolation", async () => {

@@ -445,6 +445,12 @@ describe("Full Financial Scenarios (1–6 + Reconciliation + Invitations) on Pos
     await db.queryAsUser(OWNER, `SELECT public.rpc_resolve_discrepancy($1, $2, true, 'Approved write-off', 's6_disc_adj')`, [hhId, disc.id]);
     expect(await getCustodyBal(APPROVER_1)).toBe(12000);
 
+    // Upgrade household to Family (7 users) before inviting a 4th member, since Pro allows up to 3 users
+    await db.pg.query(
+      `UPDATE public.household_subscriptions SET plan_code = 'family_plus', status = 'active' WHERE household_id = $1`,
+      [hhId]
+    );
+
     // Tokenized invitation acceptance
     const invToken = (
       await db.queryAsUser<{ token: string }>(

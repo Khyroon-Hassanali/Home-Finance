@@ -79,8 +79,12 @@ const FAQS = [
     a: "No. Vellum is private record-keeping and stewardship software — not a bank, custodian, or money transmitter. Every figure remains strictly under your household's control.",
   },
   {
+    q: "Can an invited household member create their own separate household under my subscription?",
+    a: "No. Every household workspace requires its own independent subscription license. Members you invite share your plan strictly within your household — if they create another household, that new workspace begins its own 14-day trial and requires a separate license.",
+  },
+  {
     q: "How does the 14-day trial begin?",
-    a: "Create an account with email and password, or continue with Google or Microsoft. New households receive 14 days of Household Pro with no payment card required.",
+    a: "Create an account with email and password, or continue with Google or Microsoft. New households receive 14 days of Pro with no payment card required.",
   },
 ];
 
@@ -308,8 +312,9 @@ export function LandingPage({ plans }: LandingPageProps) {
               Composed pricing for homes of every scale
             </h2>
             <p className="text-sm text-muted-foreground">
-              Every workspace opens with a 14-day trial of Household Pro. Switch between USD and
-              TZS, or save 17% on annual billing.
+              Choose Starter, Pro, Family, or build a Custom plan. Every household workspace
+              requires its own independent license and opens with a 14-day Pro trial — switch
+              between USD and TZS, or save 17% on annual billing.
             </p>
           </div>
 

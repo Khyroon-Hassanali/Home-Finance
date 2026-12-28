@@ -35,7 +35,8 @@ export default async function BillingPage() {
       .from("financial_accounts")
       .select("*", { count: "exact", head: true })
       .eq("household_id", hid)
-      .eq("is_archived", false),
+      .eq("is_archived", false)
+      .eq("is_cash_pool", false),
     supabase
       .from("envelopes")
       .select("*", { count: "exact", head: true })
@@ -43,7 +44,9 @@ export default async function BillingPage() {
       .eq("status", "active"),
     supabase
       .from("billing_upgrade_requests")
-      .select("id, plan_code, billing_interval, billing_currency, payment_method_preference, status, notes, created_at")
+      .select(
+        "id, plan_code, billing_interval, billing_currency, payment_method_preference, status, notes, created_at, requested_members, requested_accounts, requested_envelopes, quoted_amount"
+      )
       .eq("household_id", hid)
       .order("created_at", { ascending: false })
       .limit(10),
@@ -55,7 +58,7 @@ export default async function BillingPage() {
           .order("created_at", { ascending: true })
       : Promise.resolve({ data: [] }),
     ctx.isFounder
-      ? supabase.rpc("rpc_founder_list_upgrade_requests")
+      ? supabase.rpc("rpc_founder_list_upgrade_requests_v2")
       : Promise.resolve({ data: [], error: null }),
   ]);
 
@@ -90,6 +93,10 @@ export default async function BillingPage() {
         status: r.status as string,
         notes: (r.notes as string | null) ?? null,
         created_at: r.created_at as string,
+        requested_members: (r.requested_members as number | null) ?? null,
+        requested_accounts: (r.requested_accounts as number | null) ?? null,
+        requested_envelopes: (r.requested_envelopes as number | null) ?? null,
+        quoted_amount: r.quoted_amount != null ? Number(r.quoted_amount) : null,
       }))}
       unlimitedAccounts={(vipRes.data ?? []).map((u) => ({
         email: u.email as string,
@@ -112,6 +119,13 @@ export default async function BillingPage() {
               notes: (r.notes as string | null) ?? null,
               status: String(r.status),
               created_at: String(r.created_at),
+              requested_members:
+                r.requested_members != null ? Number(r.requested_members) : null,
+              requested_accounts:
+                r.requested_accounts != null ? Number(r.requested_accounts) : null,
+              requested_envelopes:
+                r.requested_envelopes != null ? Number(r.requested_envelopes) : null,
+              quoted_amount: r.quoted_amount != null ? Number(r.quoted_amount) : null,
             }))
           : []
       }

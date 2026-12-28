@@ -232,9 +232,14 @@ export function AppShell({
               ))}
               <DropdownMenuSeparator />
               <DropdownMenuItem asChild>
-                <Link href="/onboarding" className="flex items-center gap-2">
-                  <Plus className="h-4 w-4" />
-                  Create / Join Household
+                <Link href="/onboarding" className="flex items-start gap-2">
+                  <Plus className="h-4 w-4 mt-0.5 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="leading-tight">Create / Join Household</p>
+                    <p className="text-[10px] text-muted-foreground leading-tight mt-0.5">
+                      New household requires separate license
+                    </p>
+                  </div>
                 </Link>
               </DropdownMenuItem>
             </DropdownMenuContent>

@@ -118,10 +118,11 @@ function OnboardingForm() {
         <Alert className="border-primary/25 bg-accent/50 text-foreground">
           <Sparkles className="h-4 w-4 text-primary" />
           <AlertTitle className="text-sm font-semibold">
-            {welcomeTrial ? "Welcome! Your 14-Day Free Trial is Ready" : "14-Day Household Pro Trial Included"}
+            {welcomeTrial ? "Welcome! Your 14-Day Free Trial is Ready" : "14-Day Pro Trial Included"}
           </AlertTitle>
           <AlertDescription className="text-xs text-muted-foreground">
-            Creating a household unlocks all selected features free for 14 days — no credit card required.
+            Each household workspace requires its own independent subscription license and starts
+            with a 14-day Pro trial — no credit card required.
           </AlertDescription>
         </Alert>
 
