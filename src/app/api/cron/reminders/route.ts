@@ -3,6 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import webpush from "web-push";
 import { addDays, format } from "date-fns";
 import { createServiceRoleClient } from "@/lib/supabase/server";
+import { sendRenewalReminderEmail } from "@/lib/email/billing";
 
 function isAuthorizedCron(request: NextRequest): boolean {
   const secret = process.env.CRON_SECRET;
@@ -149,7 +150,7 @@ export async function GET(request: NextRequest) {
       if (daysLeft === 7 || daysLeft === 3 || daysLeft === 1 || daysLeft === 0) {
         const { data: owners } = await supabase
           .from("household_members")
-          .select("user_id")
+          .select("user_id, profiles(email)")
           .eq("household_id", hh.id)
           .eq("status", "active")
           .eq("role", "owner");
@@ -163,6 +164,7 @@ export async function GET(request: NextRequest) {
             ? `Upgrade ${hh.name} in Billing to keep full access and member invitations active. Your financial history stays safe.`
             : `Choose a monthly or annual plan in Billing before your trial expires to avoid any interruption for ${hh.name}.`;
 
+        const ownerEmails: string[] = [];
         for (const o of owners ?? []) {
           toInsert.push({
             household_id: hh.id as string,
@@ -172,6 +174,96 @@ export async function GET(request: NextRequest) {
             body,
             action_url: "/billing",
           });
+          const p = (Array.isArray(o.profiles) ? o.profiles[0] : o.profiles) as {
+            email?: string | null;
+          } | null;
+          if (p?.email) ownerEmails.push(p.email);
+        }
+
+        if (ownerEmails.length > 0) {
+          try {
+            const appOrigin = (
+              process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
+            ).replace(/\/+$/, "");
+            await sendRenewalReminderEmail({
+              to: Array.from(new Set(ownerEmails)),
+              householdName: hh.name as string,
+              kind: "trial_ending",
+              daysLeft,
+              targetDate: String(trialSub.trial_ends_at),
+              appOrigin,
+            });
+          } catch {
+            // Non-blocking
+          }
+        }
+      }
+    }
+
+    // 6. Active Paid Subscription Renewal Reminders (excludes founder_unlimited)
+    const { data: activeSub } = await supabase
+      .from("household_subscriptions")
+      .select("plan_code, current_period_end")
+      .eq("household_id", hh.id)
+      .eq("status", "active")
+      .neq("plan_code", "founder_unlimited")
+      .not("current_period_end", "is", null)
+      .maybeSingle();
+
+    if (activeSub?.current_period_end) {
+      const daysUntilRenewal = Math.ceil(
+        (new Date(String(activeSub.current_period_end)).getTime() - Date.now()) /
+          (1000 * 60 * 60 * 24)
+      );
+      if (daysUntilRenewal === 7 || daysUntilRenewal === 3 || daysUntilRenewal === 1) {
+        const planLabels: Record<string, string> = {
+          personal: "Starter",
+          household: "Pro",
+          family_plus: "Family",
+          custom: "Custom",
+        };
+        const planLabel =
+          planLabels[String(activeSub.plan_code)] ?? String(activeSub.plan_code);
+        const { data: owners } = await supabase
+          .from("household_members")
+          .select("user_id, profiles(email)")
+          .eq("household_id", hh.id)
+          .eq("status", "active")
+          .eq("role", "owner");
+
+        const ownerEmails: string[] = [];
+        for (const o of owners ?? []) {
+          toInsert.push({
+            household_id: hh.id as string,
+            user_id: o.user_id as string,
+            category: "subscription",
+            title: `Your ${planLabel} plan renews in ${daysUntilRenewal} ${daysUntilRenewal === 1 ? "day" : "days"}`,
+            body: `Your Vellum ${planLabel} subscription for ${hh.name} renews on ${String(activeSub.current_period_end).slice(0, 10)}.`,
+            action_url: "/settings?tab=billing",
+          });
+          const p = (Array.isArray(o.profiles) ? o.profiles[0] : o.profiles) as {
+            email?: string | null;
+          } | null;
+          if (p?.email) ownerEmails.push(p.email);
+        }
+
+        if (ownerEmails.length > 0) {
+          try {
+            const appOrigin = (
+              process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
+            ).replace(/\/+$/, "");
+            await sendRenewalReminderEmail({
+              to: Array.from(new Set(ownerEmails)),
+              householdName: hh.name as string,
+              kind: "subscription_renewal",
+              daysLeft: daysUntilRenewal,
+              targetDate: String(activeSub.current_period_end),
+              planLabel,
+              appOrigin,
+            });
+          } catch {
+            // Non-blocking
+          }
         }
       }
     }

@@ -1,6 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
+import { sendPaymentFailedEmail, sendPaymentReceiptEmail } from "@/lib/email/billing";
 import { calculateCustomPlanPrice } from "@/lib/saas/plans";
 
 function verifyStripeSignature(payload: string, sigHeader: string, secret: string): boolean {
@@ -41,6 +42,51 @@ function getServiceSupabase() {
   return createClient(url, serviceKey, {
     auth: { persistSession: false, autoRefreshToken: false },
   });
+}
+
+const PLAN_LABELS: Record<string, string> = {
+  personal: "Starter",
+  household: "Pro",
+  family_plus: "Family",
+  custom: "Custom",
+};
+
+function formatStripeAmount(cents: unknown, currency: unknown): string {
+  const ccy = typeof currency === "string" ? currency.toUpperCase() : "USD";
+  if (typeof cents !== "number" || !Number.isFinite(cents)) return ccy;
+  const amount = cents / 100;
+  if (ccy === "USD") return `$${amount.toFixed(2)}`;
+  if (ccy === "TZS") return `TSh ${Math.round(cents).toLocaleString("en-US")}`;
+  return `${ccy} ${amount.toFixed(2)}`;
+}
+
+async function resolveHouseholdBillingTarget(
+  supabase: ReturnType<typeof getServiceSupabase>,
+  householdId: string
+): Promise<{ householdName: string; emails: string[] }> {
+  const [hhRes, ownersRes] = await Promise.all([
+    supabase.from("households").select("name").eq("id", householdId).maybeSingle(),
+    supabase
+      .from("household_members")
+      .select("profiles(email)")
+      .eq("household_id", householdId)
+      .eq("status", "active")
+      .eq("role", "owner"),
+  ]);
+
+  const emails = (ownersRes.data ?? [])
+    .map((row) => {
+      const p = (Array.isArray(row.profiles) ? row.profiles[0] : row.profiles) as {
+        email?: string | null;
+      } | null;
+      return p?.email?.trim() ?? "";
+    })
+    .filter(Boolean);
+
+  return {
+    householdName: (hhRes.data?.name as string | undefined) ?? "Your Household",
+    emails: Array.from(new Set(emails)),
+  };
 }
 
 export async function POST(request: Request) {
@@ -116,6 +162,31 @@ export async function POST(request: Request) {
             },
             { onConflict: "household_id" }
           );
+
+        try {
+          const appOrigin = (
+            process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
+          ).replace(/\/+$/, "");
+          const target = await resolveHouseholdBillingTarget(supabase, householdId);
+          const customerDetails = obj.customer_details as { email?: string } | undefined;
+          const directEmail =
+            customerDetails?.email?.trim() ||
+            (typeof obj.customer_email === "string" ? obj.customer_email.trim() : "");
+          const recipients = directEmail ? [directEmail] : target.emails;
+          if (recipients.length > 0) {
+            await sendPaymentReceiptEmail({
+              to: recipients,
+              householdName: target.householdName,
+              planLabel: PLAN_LABELS[planCode] ?? planCode,
+              billingInterval,
+              amountFormatted: formatStripeAmount(obj.amount_total, obj.currency),
+              appOrigin,
+              isRenewal: false,
+            });
+          }
+        } catch {
+          // Non-blocking: webhook must return 200 after updating DB
+        }
       }
     } else if (event.type === "customer.subscription.updated") {
       const subId = obj.id as string | undefined;
@@ -162,16 +233,90 @@ export async function POST(request: Request) {
           })
           .eq("provider_subscription_id", subId);
       }
+    } else if (event.type === "invoice.payment_succeeded") {
+      const subId = obj.subscription as string | undefined;
+      if (subId && obj.billing_reason === "subscription_cycle") {
+        try {
+          const { data: subRow } = await supabase
+            .from("household_subscriptions")
+            .select("household_id, plan_code, billing_interval")
+            .eq("provider_subscription_id", subId)
+            .maybeSingle();
+          if (subRow?.household_id) {
+            const appOrigin = (
+              process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
+            ).replace(/\/+$/, "");
+            const target = await resolveHouseholdBillingTarget(
+              supabase,
+              String(subRow.household_id)
+            );
+            const directEmail =
+              typeof obj.customer_email === "string" ? obj.customer_email.trim() : "";
+            const recipients = directEmail ? [directEmail] : target.emails;
+            if (recipients.length > 0) {
+              await sendPaymentReceiptEmail({
+                to: recipients,
+                householdName: target.householdName,
+                planLabel: PLAN_LABELS[String(subRow.plan_code)] ?? String(subRow.plan_code),
+                billingInterval: String(subRow.billing_interval ?? "monthly"),
+                amountFormatted: formatStripeAmount(obj.amount_paid, obj.currency),
+                invoiceUrl:
+                  typeof obj.hosted_invoice_url === "string" ? obj.hosted_invoice_url : null,
+                appOrigin,
+                isRenewal: true,
+              });
+            }
+          }
+        } catch {
+          // Non-blocking
+        }
+      }
     } else if (event.type === "invoice.payment_failed") {
       const subId = obj.subscription as string | undefined;
       if (subId) {
-        await supabase
+        const { data: updatedSub } = await supabase
           .from("household_subscriptions")
           .update({
             status: "past_due",
             updated_at: new Date().toISOString(),
           })
-          .eq("provider_subscription_id", subId);
+          .eq("provider_subscription_id", subId)
+          .select("household_id")
+          .maybeSingle();
+
+        try {
+          const appOrigin = (
+            process.env.NEXT_PUBLIC_APP_URL || "https://vellum.brandsphere.co.tz"
+          ).replace(/\/+$/, "");
+          const directEmail =
+            typeof obj.customer_email === "string" ? obj.customer_email.trim() : "";
+          let householdName = "Your Household";
+          let ownerEmails: string[] = [];
+          if (updatedSub?.household_id) {
+            const target = await resolveHouseholdBillingTarget(
+              supabase,
+              String(updatedSub.household_id)
+            );
+            householdName = target.householdName;
+            ownerEmails = target.emails;
+          }
+          const recipients = directEmail ? [directEmail] : ownerEmails;
+          if (recipients.length > 0) {
+            await sendPaymentFailedEmail({
+              to: recipients,
+              householdName,
+              amountFormatted:
+                typeof obj.amount_due === "number"
+                  ? formatStripeAmount(obj.amount_due, obj.currency)
+                  : null,
+              invoiceUrl:
+                typeof obj.hosted_invoice_url === "string" ? obj.hosted_invoice_url : null,
+              appOrigin,
+            });
+          }
+        } catch {
+          // Non-blocking
+        }
       }
     }
 

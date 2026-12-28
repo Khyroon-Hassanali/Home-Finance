@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { sendInvoiceRequestEmail } from "@/lib/email/billing";
 import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
 import {
   calculateCustomPlanPrice,
@@ -265,10 +266,60 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: insertErr.message }, { status: 400 });
     }
 
+    let emailSent = false;
+    if (user.email) {
+      try {
+        const { data: hhRow } = await supabase
+          .from("households")
+          .select("name")
+          .eq("id", householdId)
+          .maybeSingle();
+        const planLabels: Record<string, string> = {
+          personal: "Starter",
+          household: "Pro",
+          family_plus: "Family",
+          custom: "Custom",
+        };
+        const methodLabels: Record<string, string> = {
+          card: "Card",
+          mobile_money: "Mobile Money",
+          bank_transfer: "Bank Transfer",
+        };
+        const amountFormatted =
+          billingCurrency === "TZS"
+            ? `TSh ${Math.round(quotedAmount).toLocaleString("en-US")}`
+            : billingCurrency === "USD"
+              ? `$${quotedAmount.toFixed(2)}`
+              : `${billingCurrency} ${quotedAmount.toFixed(2)}`;
+        const appOrigin = (
+          process.env.NEXT_PUBLIC_APP_URL ||
+          request.headers.get("origin") ||
+          "https://vellum.brandsphere.co.tz"
+        ).replace(/\/+$/, "");
+        const emailRes = await sendInvoiceRequestEmail({
+          to: user.email,
+          householdName: hhRow?.name ?? "Your Household",
+          planLabel: planLabels[planCode] ?? planCode,
+          billingInterval,
+          amountFormatted,
+          paymentMethodLabel: methodLabels[paymentMethodPreference] ?? paymentMethodPreference,
+          referenceId: String(inserted.id),
+          appOrigin,
+          customSummary: customQuote
+            ? `${customQuote.members}u · ${customQuote.accounts}a · ${customQuote.envelopes}e`
+            : undefined,
+        });
+        emailSent = emailRes.sent;
+      } catch {
+        // Non-blocking: request is already logged in DB
+      }
+    }
+
     return NextResponse.json({
       mode: "request_logged",
       requestId: inserted.id,
       quotedAmount,
+      emailSent,
       message:
         paymentMethodPreference === "mobile_money"
           ? "Mobile Money upgrade request logged. We will send payment instructions to your email shortly."
