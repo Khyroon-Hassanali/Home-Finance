@@ -1,0 +1,118 @@
+import { describe, it, expect } from "vitest";
+import {
+  consolidateFiatBalances,
+  convertAmount,
+  formatMoney,
+} from "@/lib/finance/money";
+import {
+  calculateScheduledFunding,
+  evaluatePeriodRollover,
+  evaluatePoolFunding,
+} from "@/lib/finance/calculators";
+
+describe("Money & Multi-Currency Helpers", () => {
+  const rates = [
+    { base_currency: "USD", quote_currency: "TZS", rate: "2500" },
+    { base_currency: "EUR", quote_currency: "TZS", rate: "2700" },
+  ];
+
+  it("converts direct and inverse exchange rates accurately", () => {
+    const direct = convertAmount(100, "USD", "TZS", rates);
+    expect(direct?.converted.toNumber()).toBe(250000);
+
+    const inverse = convertAmount(250000, "TZS", "USD", rates);
+    expect(inverse?.converted.toNumber()).toBe(100);
+
+    // Missing pair never silently assumes 1:1
+    expect(convertAmount(100, "GBP", "TZS", rates)).toBeNull();
+  });
+
+  it("separates crypto holdings from consolidated fiat totals", () => {
+    const summary = consolidateFiatBalances(
+      [
+        { currency: "TZS", balance: "1000000" },
+        { currency: "USD", balance: "200" },
+        { currency: "GBP", balance: "50" }, // no rate
+        { currency: "BTC", balance: "0.5" },
+        { currency: "USDT", balance: "1000" },
+      ],
+      "TZS",
+      rates
+    );
+
+    expect(summary.baseTotal.toNumber()).toBe(1500000);
+    expect(summary.unconvertedCurrencies).toEqual(["GBP"]);
+    expect(summary.cryptoByCurrency.BTC?.toNumber()).toBe(0.5);
+    expect(summary.cryptoByCurrency.USDT?.toNumber()).toBe(1000);
+  });
+
+  it("formats TZS and BTC cleanly", () => {
+    expect(formatMoney(150000, "TZS")).toBe("TSh 150,000");
+    expect(formatMoney(0.25, "BTC")).toBe("0.25 BTC");
+  });
+});
+
+describe("Scheduled Funding & Rollover Calculators", () => {
+  it("calculates annual membership expected balance and shortfall (Scenario 2)", () => {
+    const status = calculateScheduledFunding({
+      targetAmount: 120000,
+      currentBalance: 40000,
+      currency: "TZS",
+      interval: "yearly",
+      fundingStartDate: "2026-01-31",
+      nextPaymentDate: "2027-01-31",
+      configuredMonthlyContribution: 10000,
+      asOfDate: new Date("2026-07-31"),
+    });
+
+    expect(status.totalFundingMonths).toBe(12);
+    expect(status.elapsedMonths).toBe(6);
+    expect(status.expectedByToday.toNumber()).toBe(60000);
+    expect(status.fundingShortfall.toNumber()).toBe(20000);
+    expect(status.amountStillRequired.toNumber()).toBe(80000);
+    expect(status.status).toBe("underfunded");
+  });
+
+  it("identifies only eligible monthly envelopes for pool rollover", () => {
+    const result = evaluatePeriodRollover([
+      {
+        id: "1",
+        name: "Groceries",
+        envelopeType: "monthly",
+        rolloverRule: "return_to_pool",
+        currency: "TZS",
+        availableBalance: 5000,
+      },
+      {
+        id: "2",
+        name: "Annual Membership",
+        envelopeType: "accumulation",
+        rolloverRule: "keep_in_envelope",
+        currency: "TZS",
+        availableBalance: 60000,
+      },
+      {
+        id: "3",
+        name: "Flexible Fun",
+        envelopeType: "monthly",
+        rolloverRule: "keep_in_envelope",
+        currency: "TZS",
+        availableBalance: 12000,
+      },
+    ]);
+
+    expect(result.toReturn.map((r) => r.name)).toEqual(["Groceries"]);
+    expect(result.toReturn[0]?.amount.toNumber()).toBe(5000);
+    expect(result.preserved.map((p) => p.name)).toEqual([
+      "Annual Membership",
+      "Flexible Fun",
+    ]);
+  });
+
+  it("flags Monthly Cash Pool shortfall without fabricating cash", () => {
+    const check = evaluatePoolFunding(50000, [30000, 40000], "TZS");
+    expect(check.isSufficient).toBe(false);
+    expect(check.totalRequired.toNumber()).toBe(70000);
+    expect(check.shortfall.toNumber()).toBe(20000);
+  });
+});

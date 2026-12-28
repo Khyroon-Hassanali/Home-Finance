@@ -1,0 +1,655 @@
+"use client";
+
+import { useState } from "react";
+import { useRouter } from "next/navigation";
+import { toast } from "sonner";
+import {
+  ArrowLeftRight,
+  Coins,
+  Landmark,
+  Plus,
+  TrendingUp,
+  Wallet,
+  Loader2,
+} from "lucide-react";
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+  DialogTrigger,
+} from "@/components/ui/dialog";
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from "@/components/ui/table";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { createClient } from "@/lib/supabase/client";
+import { FinancialEngine } from "@/lib/finance/engine";
+import {
+  CURRENCIES,
+  convertAmount,
+  formatMoney,
+  isCryptoCurrency,
+  type ExchangeRateRecord,
+} from "@/lib/finance/money";
+import type { FinancialAccountType } from "@/lib/finance/types";
+import { formatShortDate } from "@/lib/utils";
+
+export interface AccountListItem {
+  id: string;
+  ledger_account_id: string;
+  name: string;
+  account_type: FinancialAccountType;
+  currency: string;
+  balance: string;
+  description: string | null;
+  is_cash_pool: boolean;
+  is_archived: boolean;
+}
+
+interface AccountsClientProps {
+  householdId: string;
+  baseCurrency: string;
+  canManageAccounts: boolean;
+  canRecordIncome: boolean;
+  canTransfer: boolean;
+  accounts: AccountListItem[];
+  exchangeRates: Array<ExchangeRateRecord & { id: string; source: string; effective_at: string }>;
+}
+
+const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
+  bank: "Bank Account",
+  cash_in_hand: "Cash in Hand",
+  cash_pool: "Monthly Cash Pool",
+  physical_savings: "Physical Savings",
+  crypto: "Crypto Wallet",
+  other: "Other Account",
+};
+
+export function AccountsClient({
+  householdId,
+  baseCurrency,
+  canManageAccounts,
+  canRecordIncome,
+  canTransfer,
+  accounts,
+  exchangeRates,
+}: AccountsClientProps) {
+  const router = useRouter();
+  const [busy, setBusy] = useState(false);
+
+  // Add account dialog
+  const [addOpen, setAddOpen] = useState(false);
+  const [accName, setAccName] = useState("");
+  const [accType, setAccType] = useState<FinancialAccountType>("bank");
+  const [accCurrency, setAccCurrency] = useState(baseCurrency);
+  const [accOpening, setAccOpening] = useState("0");
+  const [accDesc, setAccDesc] = useState("");
+
+  // Record income dialog
+  const [incOpen, setIncOpen] = useState(false);
+  const [incDestId, setIncDestId] = useState(accounts[0]?.id ?? "");
+  const [incAmount, setIncAmount] = useState("");
+  const [incDesc, setIncDesc] = useState("");
+
+  // Transfer / FX dialog
+  const [trfOpen, setTrfOpen] = useState(false);
+  const [trfFromId, setTrfFromId] = useState(accounts[0]?.ledger_account_id ?? "");
+  const [trfToId, setTrfToId] = useState(accounts[1]?.ledger_account_id ?? "");
+  const [trfAmount, setTrfAmount] = useState("");
+  const [trfRate, setTrfRate] = useState("");
+  const [trfFee, setTrfFee] = useState("0");
+  const [trfDesc, setTrfDesc] = useState("");
+
+  // FX rate dialog
+  const [fxOpen, setFxOpen] = useState(false);
+  const [fxBase, setFxBase] = useState("USD");
+  const [fxQuote, setFxQuote] = useState(baseCurrency === "USD" ? "TZS" : baseCurrency);
+  const [fxRate, setFxRate] = useState("");
+
+  const fromAccount = accounts.find((a) => a.ledger_account_id === trfFromId);
+  const toAccount = accounts.find((a) => a.ledger_account_id === trfToId);
+  const isCrossCurrency = Boolean(fromAccount && toAccount && fromAccount.currency !== toAccount.currency);
+
+  async function handleAddAccount(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const supabase = createClient();
+      const engine = new FinancialEngine(supabase);
+      await engine.createFinancialAccount({
+        householdId,
+        name: accName,
+        accountType: accType,
+        currency: accCurrency,
+        openingBalance: Number(accOpening || 0),
+        description: accDesc || null,
+      });
+      toast.success("Account created");
+      setAddOpen(false);
+      setAccName("");
+      setAccOpening("0");
+      setAccDesc("");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to create account");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRecordIncome(e: React.FormEvent) {
+    e.preventDefault();
+    const dest = accounts.find((a) => a.id === incDestId);
+    if (!dest) return;
+    setBusy(true);
+    try {
+      const supabase = createClient();
+      const engine = new FinancialEngine(supabase);
+      await engine.recordIncome({
+        householdId,
+        destinationAccountId: dest.id,
+        amount: Number(incAmount),
+        currency: dest.currency,
+        description: incDesc || "Salary / Income",
+      });
+      toast.success("Income recorded to ledger");
+      setIncOpen(false);
+      setIncAmount("");
+      setIncDesc("");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to record income");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleTransfer(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const supabase = createClient();
+      const engine = new FinancialEngine(supabase);
+      await engine.transferAccounts({
+        householdId,
+        fromLedgerAccountId: trfFromId,
+        toLedgerAccountId: trfToId,
+        amount: Number(trfAmount),
+        exchangeRate: isCrossCurrency ? Number(trfRate) : null,
+        feeAmount: Number(trfFee || 0),
+        txType: isCrossCurrency ? "fx_conversion" : "account_transfer",
+        description: trfDesc || "Account transfer",
+      });
+      toast.success(isCrossCurrency ? "FX conversion posted" : "Transfer posted");
+      setTrfOpen(false);
+      setTrfAmount("");
+      setTrfRate("");
+      setTrfFee("0");
+      setTrfDesc("");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Transfer failed");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddFxRate(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from("exchange_rates").insert({
+        household_id: householdId,
+        base_currency: fxBase.toUpperCase(),
+        quote_currency: fxQuote.toUpperCase(),
+        rate: Number(fxRate),
+        source: "manual",
+      });
+      if (error) throw new Error(error.message);
+      toast.success("Exchange rate recorded");
+      setFxOpen(false);
+      setFxRate("");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save rate");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const fiatAccounts = accounts.filter((a) => !isCryptoCurrency(a.currency) && a.account_type !== "crypto");
+  const cryptoAccounts = accounts.filter((a) => isCryptoCurrency(a.currency) || a.account_type === "crypto");
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+        <div>
+          <h1 className="text-2xl font-bold tracking-tight">Accounts &amp; Currencies</h1>
+          <p className="text-sm text-muted-foreground">
+            Manage bank accounts, physical cash, the Monthly Cash Pool, crypto wallets, and FX rates.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {canRecordIncome && accounts.length > 0 ? (
+            <Dialog open={incOpen} onOpenChange={setIncOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <TrendingUp className="h-4 w-4" />
+                  Record Income
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Record Income / Salary</DialogTitle>
+                  <DialogDescription>Posts a balanced income entry directly to the ledger.</DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleRecordIncome} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Destination account</Label>
+                    <Select value={incDestId} onValueChange={setIncDestId}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            {a.name} ({a.currency})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Amount</Label>
+                    <Input type="number" step="any" min="0" required value={incAmount} onChange={(e) => setIncAmount(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Description</Label>
+                    <Input required placeholder="Monthly salary" value={incDesc} onChange={(e) => setIncDesc(e.target.value)} />
+                  </div>
+                  <DialogFooter>
+                    <Button type="submit" disabled={busy}>
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Post Income
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+
+          {canTransfer && accounts.length >= 2 ? (
+            <Dialog open={trfOpen} onOpenChange={setTrfOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <ArrowLeftRight className="h-4 w-4" />
+                  Transfer / FX
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Transfer or Convert Currency</DialogTitle>
+                  <DialogDescription>
+                    Transfers are never recorded as expenses. Cross-currency moves preserve original amounts, rate, and fees.
+                  </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleTransfer} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>From account</Label>
+                    <Select value={trfFromId} onValueChange={setTrfFromId}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.ledger_account_id} value={a.ledger_account_id}>
+                            {a.name} ({formatMoney(a.balance, a.currency)})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>To account</Label>
+                    <Select value={trfToId} onValueChange={setTrfToId}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.ledger_account_id} value={a.ledger_account_id}>
+                            {a.name} ({a.currency})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Amount ({fromAccount?.currency ?? ""})</Label>
+                      <Input type="number" step="any" min="0" required value={trfAmount} onChange={(e) => setTrfAmount(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Fee ({fromAccount?.currency ?? ""})</Label>
+                      <Input type="number" step="any" min="0" value={trfFee} onChange={(e) => setTrfFee(e.target.value)} />
+                    </div>
+                  </div>
+                  {isCrossCurrency ? (
+                    <div className="space-y-1.5">
+                      <Label>Exchange rate (1 {fromAccount?.currency} = ? {toAccount?.currency})</Label>
+                      <Input type="number" step="any" min="0" required value={trfRate} onChange={(e) => setTrfRate(e.target.value)} />
+                    </div>
+                  ) : null}
+                  <div className="space-y-1.5">
+                    <Label>Description</Label>
+                    <Input required placeholder="Withdraw salary to cash pool" value={trfDesc} onChange={(e) => setTrfDesc(e.target.value)} />
+                  </div>
+                  <DialogFooter>
+                    <Button type="submit" disabled={busy}>
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Execute Transfer
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+
+          {canManageAccounts ? (
+            <Dialog open={addOpen} onOpenChange={setAddOpen}>
+              <DialogTrigger asChild>
+                <Button size="sm">
+                  <Plus className="h-4 w-4" />
+                  Add Account
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>New Financial Account</DialogTitle>
+                  <DialogDescription>
+                    Opening balances greater than zero post a balanced entry against opening equity.
+                  </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleAddAccount} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Account name</Label>
+                    <Input required placeholder="CRDB Bank TZS" value={accName} onChange={(e) => setAccName(e.target.value)} />
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Account type</Label>
+                      <Select value={accType} onValueChange={(v) => setAccType(v as FinancialAccountType)}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="bank">Bank Account</SelectItem>
+                          <SelectItem value="cash_in_hand">Cash in Hand</SelectItem>
+                          <SelectItem value="physical_savings">Physical Savings</SelectItem>
+                          <SelectItem value="crypto">Crypto Wallet</SelectItem>
+                          <SelectItem value="other">Other</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Currency</Label>
+                      <Select value={accCurrency} onValueChange={setAccCurrency}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {Object.values(CURRENCIES).map((c) => (
+                            <SelectItem key={c.code} value={c.code}>
+                              {c.code} — {c.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Opening balance</Label>
+                    <Input type="number" step="any" min="0" value={accOpening} onChange={(e) => setAccOpening(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Description (optional)</Label>
+                    <Input value={accDesc} onChange={(e) => setAccDesc(e.target.value)} placeholder="Primary salary checking account" />
+                  </div>
+                  <DialogFooter>
+                    <Button type="submit" disabled={busy}>
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Create Account
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+        </div>
+      </div>
+
+      <Tabs defaultValue="fiat">
+        <TabsList>
+          <TabsTrigger value="fiat">
+            <Landmark className="h-4 w-4 mr-1.5" />
+            Fiat Accounts ({fiatAccounts.length})
+          </TabsTrigger>
+          <TabsTrigger value="crypto">
+            <Coins className="h-4 w-4 mr-1.5" />
+            Crypto ({cryptoAccounts.length})
+          </TabsTrigger>
+          <TabsTrigger value="rates">
+            <ArrowLeftRight className="h-4 w-4 mr-1.5" />
+            FX Rates ({exchangeRates.length})
+          </TabsTrigger>
+        </TabsList>
+
+        <TabsContent value="fiat">
+          <Card>
+            <CardHeader>
+              <CardTitle>Fiat Bank, Cash &amp; Pool Accounts</CardTitle>
+              <CardDescription>Displayed in original currency alongside {baseCurrency} equivalent.</CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Account</TableHead>
+                    <TableHead>Type</TableHead>
+                    <TableHead>Currency</TableHead>
+                    <TableHead className="text-right">Balance</TableHead>
+                    <TableHead className="text-right">{baseCurrency} Equivalent</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {fiatAccounts.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={5} className="text-center text-muted-foreground py-8">
+                        No fiat accounts yet. Add your first bank or cash account.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    fiatAccounts.map((acc) => {
+                      const conv = convertAmount(acc.balance, acc.currency, baseCurrency, exchangeRates);
+                      return (
+                        <TableRow key={acc.id}>
+                          <TableCell className="font-medium">
+                            <div className="flex items-center gap-2">
+                              <Wallet className="h-4 w-4 text-primary shrink-0" />
+                              <div>
+                                <p>{acc.name}</p>
+                                {acc.description ? (
+                                  <p className="text-xs text-muted-foreground font-normal">{acc.description}</p>
+                                ) : null}
+                              </div>
+                            </div>
+                          </TableCell>
+                          <TableCell>
+                            <Badge variant={acc.is_cash_pool ? "info" : "secondary"}>
+                              {ACCOUNT_TYPE_LABELS[acc.account_type]}
+                            </Badge>
+                          </TableCell>
+                          <TableCell>{acc.currency}</TableCell>
+                          <TableCell className="text-right font-semibold tabular-nums">
+                            {formatMoney(acc.balance, acc.currency)}
+                          </TableCell>
+                          <TableCell className="text-right tabular-nums text-muted-foreground">
+                            {conv ? formatMoney(conv.converted, baseCurrency) : "Rate needed"}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="crypto">
+          <Card>
+            <CardHeader>
+              <CardTitle>Crypto Wallets &amp; Holdings</CardTitle>
+              <CardDescription>
+                Crypto quantities are never merged into fiat balances without an explicit conversion.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Wallet</TableHead>
+                    <TableHead>Asset</TableHead>
+                    <TableHead className="text-right">Quantity</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {cryptoAccounts.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={3} className="text-center text-muted-foreground py-8">
+                        No crypto wallets added.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    cryptoAccounts.map((acc) => (
+                      <TableRow key={acc.id}>
+                        <TableCell className="font-medium">{acc.name}</TableCell>
+                        <TableCell><Badge variant="outline">{acc.currency}</Badge></TableCell>
+                        <TableCell className="text-right font-semibold tabular-nums">
+                          {formatMoney(acc.balance, acc.currency)}
+                        </TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+
+        <TabsContent value="rates">
+          <Card>
+            <CardHeader className="flex flex-row items-center justify-between">
+              <div>
+                <CardTitle>Exchange Rates</CardTitle>
+                <CardDescription>Manual household conversion rates preserved historically.</CardDescription>
+              </div>
+              {canManageAccounts ? (
+                <Dialog open={fxOpen} onOpenChange={setFxOpen}>
+                  <DialogTrigger asChild>
+                    <Button size="sm">
+                      <Plus className="h-4 w-4" />
+                      Add Rate
+                    </Button>
+                  </DialogTrigger>
+                  <DialogContent>
+                    <DialogHeader>
+                      <DialogTitle>Record Exchange Rate</DialogTitle>
+                      <DialogDescription>Specify how many units of Quote currency equal 1 unit of Base currency.</DialogDescription>
+                    </DialogHeader>
+                    <form onSubmit={handleAddFxRate} className="space-y-4">
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="space-y-1.5">
+                          <Label>Base (1 unit)</Label>
+                          <Select value={fxBase} onValueChange={setFxBase}>
+                            <SelectTrigger><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              {Object.keys(CURRENCIES).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                        <div className="space-y-1.5">
+                          <Label>Quote</Label>
+                          <Select value={fxQuote} onValueChange={setFxQuote}>
+                            <SelectTrigger><SelectValue /></SelectTrigger>
+                            <SelectContent>
+                              {Object.keys(CURRENCIES).map((c) => <SelectItem key={c} value={c}>{c}</SelectItem>)}
+                            </SelectContent>
+                          </Select>
+                        </div>
+                      </div>
+                      <div className="space-y-1.5">
+                        <Label>Rate (1 {fxBase} = ? {fxQuote})</Label>
+                        <Input type="number" step="any" min="0" required value={fxRate} onChange={(e) => setFxRate(e.target.value)} />
+                      </div>
+                      <DialogFooter>
+                        <Button type="submit" disabled={busy}>
+                          {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                          Save Rate
+                        </Button>
+                      </DialogFooter>
+                    </form>
+                  </DialogContent>
+                </Dialog>
+              ) : null}
+            </CardHeader>
+            <CardContent>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Pair</TableHead>
+                    <TableHead className="text-right">Rate</TableHead>
+                    <TableHead>Source</TableHead>
+                    <TableHead>Effective</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {exchangeRates.length === 0 ? (
+                    <TableRow>
+                      <TableCell colSpan={4} className="text-center text-muted-foreground py-8">
+                        No exchange rates recorded yet.
+                      </TableCell>
+                    </TableRow>
+                  ) : (
+                    exchangeRates.map((r) => (
+                      <TableRow key={r.id}>
+                        <TableCell className="font-medium">
+                          1 {r.base_currency} → {r.quote_currency}
+                        </TableCell>
+                        <TableCell className="text-right tabular-nums font-semibold">{r.rate}</TableCell>
+                        <TableCell><Badge variant="secondary">{r.source}</Badge></TableCell>
+                        <TableCell className="text-muted-foreground">{formatShortDate(r.effective_at)}</TableCell>
+                      </TableRow>
+                    ))
+                  )}
+                </TableBody>
+              </Table>
+            </CardContent>
+          </Card>
+        </TabsContent>
+      </Tabs>
+    </div>
+  );
+}
