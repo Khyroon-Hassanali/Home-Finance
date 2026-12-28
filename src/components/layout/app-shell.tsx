@@ -1,5 +1,6 @@
 "use client";
 
+import { useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import {
@@ -16,9 +17,12 @@ import {
   Settings,
   LogOut,
   ShieldCheck,
+  Lock,
 } from "lucide-react";
 import { cn, getInitials } from "@/lib/utils";
 import { ThemeToggle } from "./theme-toggle";
+import { PwaRegister } from "@/components/pwa/pwa-register";
+import { AppLockGate } from "@/components/security/app-lock-gate";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { createClient } from "@/lib/supabase/client";
@@ -67,6 +71,7 @@ export function AppShell({
 }: AppShellProps) {
   const pathname = usePathname();
   const router = useRouter();
+  const [locked, setLocked] = useState(false);
 
   async function handleSignOut() {
     const supabase = createClient();
@@ -158,6 +163,16 @@ export function AppShell({
           </div>
 
           <div className="flex items-center gap-1.5">
+            <PwaRegister />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label="Lock app"
+              title="Lock app (if PIN enabled)"
+              onClick={() => setLocked(true)}
+            >
+              <Lock className="h-4 w-4" />
+            </Button>
             <Link
               href="/notifications"
               className="relative inline-flex h-10 w-10 items-center justify-center rounded-lg hover:bg-secondary text-foreground"
@@ -175,6 +190,11 @@ export function AppShell({
         <main className="flex-1 p-4 sm:p-6 pb-24 lg:pb-8 max-w-7xl w-full mx-auto">
           {children}
         </main>
+        <AppLockGate
+          lockedExternal={locked}
+          onUnlock={() => setLocked(false)}
+          onLockChange={setLocked}
+        />
       </div>
 
       {/* Mobile Bottom Navigation */}

@@ -62,22 +62,23 @@ Status legend: `[x]` completed & verified, `[/]` in progress, `[ ]` pending, `[!
 - [x] Tokenized household invitation acceptance (`/onboarding` invite tab + `rpc_accept_invitation`)
 
 ## Phase 9 — Dashboard & Reports (Checkpoint 3)
-- [ ] Full dashboard overview with Recharts analytics
-- [ ] Transaction Timeline & immutable Audit Log with filtering
-- [ ] 12 financial reports + CSV / Excel / PDF exports
+- [x] Full dashboard overview with Recharts analytics, upcoming payments, accountability & member custody (`/dashboard`)
+- [x] Transaction Timeline & immutable Audit Log with multi-filtering & formal reversals (`/timeline`)
+- [x] 12 live DB-backed financial reports + CSV (formula-safe) / Excel (`exceljs`) / PDF (`jspdf`) exports (`/reports`, `/api/exports/[report]`)
 
 ## Phase 10 — Notifications, Security & PWA (Checkpoint 3)
-- [ ] In-app Notification Centre & configurable preferences
-- [ ] Web Push notifications & scheduled cron reminders endpoint
-- [ ] Real server-verified App PIN lock & WebAuthn/Passkey unlock
-- [ ] PWA manifest, icons, service worker & IndexedDB offline pending-sync queue
-- [ ] Comprehensive Settings module
+- [x] In-app Notification Centre & configurable preferences (`/notifications`)
+- [x] Web Push subscription endpoint (`/api/push/subscribe`) & `CRON_SECRET`-protected reminders (`/api/cron/reminders`)
+- [x] Real server-verified scrypt App PIN lock (`/api/auth/pin`) & WebAuthn/Passkey biometric unlock (`/api/auth/webauthn/*`)
+- [x] PWA manifest, vector icons, service worker (`public/sw.js`) & IndexedDB offline expense Pending-Sync queue
+- [x] Comprehensive Settings module (Household, Members/Invites, Security, Appearance) (`/settings`)
 
 ## Phase 11 — Testing & Security Verification (Checkpoint 3)
-- [ ] End-to-end verification of all 10 scenarios + responsive checks
-- [ ] Security audit (RLS, env exposure, input validation, rate limits)
+- [x] End-to-end automated verification of all 10 scenarios + security tests (`npx vitest run`: 23/23 passed)
+- [x] Security patch: upgraded Next.js to patched `15.5.9` (CVE-2025-66478)
+- [x] Static secret isolation test, `tsc --noEmit` (0 errors), `npm run lint` (0 errors/warnings), `npm run build` (26/26 routes, exit 0)
 
 ## Phase 12 — Deployment Readiness (Checkpoint 3)
-- [ ] GitHub / Vercel deployment guide & `vercel.json`
-- [ ] Supabase production setup & backup instructions
-- [ ] Final user guide & technical handover docs
+- [x] `vercel.json` daily cron config & `.env.example`
+- [x] `README.md`, `docs/DEPLOYMENT.md`, `docs/BACKUPS.md`, `docs/USER_GUIDE.md`
+- [ ] Connect live GitHub repo, Supabase project credentials & Vercel production env vars (user action)

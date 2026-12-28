@@ -1,23 +1,29 @@
 import Link from "next/link";
 import { redirect } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowRight,
+  CalendarClock,
   Coins,
   HandCoins,
   Landmark,
   PiggyBank,
   Receipt,
   Wallet,
-  AlertTriangle,
 } from "lucide-react";
+import { subDays, startOfMonth } from "date-fns";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
-import { consolidateFiatBalances, formatMoney, isCryptoCurrency } from "@/lib/finance/money";
-import { formatDateTime } from "@/lib/utils";
+import { consolidateFiatBalances, convertAmount, formatMoney, isCryptoCurrency } from "@/lib/finance/money";
+import { calculateScheduledFunding } from "@/lib/finance/calculators";
+import type { PaymentInterval } from "@/lib/finance/types";
+import { formatDateTime, formatShortDate } from "@/lib/utils";
 
 export default async function DashboardPage() {
   const ctx = await getActiveHouseholdContext();
@@ -26,51 +32,102 @@ export default async function DashboardPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
   const baseCcy = ctx.household.base_currency;
+  const monthStartIso = startOfMonth(new Date()).toISOString();
+  const weekStartIso = subDays(new Date(), 7).toISOString();
 
-  const [accountsRes, ratesRes, envelopesRes, savingsRes, txRes, pendingWithdrawalsRes, pendingReimbRes, pendingTransfersRes] =
-    await Promise.all([
-      supabase
-        .from("financial_accounts")
-        .select("id, name, account_type, currency, is_cash_pool, ledger_accounts(cached_balance)")
-        .eq("household_id", hid)
-        .eq("is_archived", false),
-      supabase
-        .from("exchange_rates")
-        .select("base_currency, quote_currency, rate, effective_at")
-        .eq("household_id", hid)
-        .order("effective_at", { ascending: false }),
-      supabase
-        .from("envelopes")
-        .select("id, name, currency, ledger_accounts(cached_balance)")
-        .eq("household_id", hid)
-        .eq("status", "active"),
-      supabase
-        .from("savings_accounts")
-        .select("id, name, currency, ledger_accounts(cached_balance)")
-        .eq("household_id", hid)
-        .eq("status", "active"),
-      supabase
-        .from("ledger_transactions")
-        .select("id, tx_type, amount, currency, description, occurred_at, status")
-        .eq("household_id", hid)
-        .order("occurred_at", { ascending: false })
-        .limit(8),
-      supabase
-        .from("savings_withdrawal_requests")
-        .select("id", { count: "exact", head: true })
-        .eq("household_id", hid)
-        .eq("status", "pending_approval"),
-      supabase
-        .from("reimbursements")
-        .select("id", { count: "exact", head: true })
-        .eq("household_id", hid)
-        .in("status", ["pending", "awaiting_cash_transfer", "awaiting_confirmation"]),
-      supabase
-        .from("cash_transfers")
-        .select("id", { count: "exact", head: true })
-        .eq("household_id", hid)
-        .eq("status", "pending"),
-    ]);
+  const [
+    accountsRes,
+    ratesRes,
+    envelopesRes,
+    schedRes,
+    savingsRes,
+    custodyRes,
+    membersRes,
+    expensesRes,
+    txRes,
+    pendingWithdrawalsRes,
+    pendingReimbRes,
+    pendingTransfersRes,
+    pendingMoneyReqRes,
+    openMissionsRes,
+    openDiscRes,
+  ] = await Promise.all([
+    supabase
+      .from("financial_accounts")
+      .select("id, name, account_type, currency, is_cash_pool, custodian_user_id, ledger_accounts(cached_balance)")
+      .eq("household_id", hid)
+      .eq("is_archived", false),
+    supabase
+      .from("exchange_rates")
+      .select("base_currency, quote_currency, rate, effective_at")
+      .eq("household_id", hid)
+      .order("effective_at", { ascending: false }),
+    supabase
+      .from("envelopes")
+      .select("id, name, color, priority, currency, monthly_target, ledger_accounts(cached_balance)")
+      .eq("household_id", hid)
+      .eq("status", "active"),
+    supabase
+      .from("envelope_funding_schedules")
+      .select("*")
+      .eq("household_id", hid),
+    supabase
+      .from("savings_accounts")
+      .select("id, name, currency, ledger_accounts(cached_balance)")
+      .eq("household_id", hid)
+      .eq("status", "active"),
+    supabase
+      .from("ledger_accounts")
+      .select("owner_user_id, currency, cached_balance")
+      .eq("household_id", hid)
+      .eq("kind", "custody"),
+    supabase
+      .from("household_members")
+      .select("user_id, profiles(full_name, email)")
+      .eq("household_id", hid)
+      .eq("status", "active"),
+    supabase
+      .from("expenses")
+      .select("amount, currency, envelope_id, merchant_name, occurred_at")
+      .eq("household_id", hid)
+      .gte("occurred_at", monthStartIso),
+    supabase
+      .from("ledger_transactions")
+      .select("id, tx_type, amount, currency, description, occurred_at, status")
+      .eq("household_id", hid)
+      .order("occurred_at", { ascending: false })
+      .limit(8),
+    supabase
+      .from("savings_withdrawal_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("household_id", hid)
+      .eq("status", "pending_approval"),
+    supabase
+      .from("reimbursements")
+      .select("id, amount, currency")
+      .eq("household_id", hid)
+      .in("status", ["pending", "awaiting_cash_transfer", "awaiting_confirmation"]),
+    supabase
+      .from("cash_transfers")
+      .select("id", { count: "exact", head: true })
+      .eq("household_id", hid)
+      .eq("status", "pending"),
+    supabase
+      .from("money_requests")
+      .select("id", { count: "exact", head: true })
+      .eq("household_id", hid)
+      .in("status", ["requested", "approved", "sent"]),
+    supabase
+      .from("spending_missions")
+      .select("id", { count: "exact", head: true })
+      .eq("household_id", hid)
+      .in("status", ["open", "partially_settled", "discrepancy"]),
+    supabase
+      .from("financial_discrepancies")
+      .select("id", { count: "exact", head: true })
+      .eq("household_id", hid)
+      .eq("status", "open"),
+  ]);
 
   const extractBal = (rel: unknown): string => {
     if (!rel) return "0";
@@ -80,15 +137,24 @@ export default async function DashboardPage() {
 
   const accounts = accountsRes.data ?? [];
   const rates = ratesRes.data ?? [];
+  const envelopes = envelopesRes.data ?? [];
+  const expenses = expensesRes.data ?? [];
+
+  const memberNameMap: Record<string, string> = {};
+  for (const m of membersRes.data ?? []) {
+    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
+      | { full_name?: string; email?: string }
+      | null;
+    memberNameMap[m.user_id as string] = p?.full_name ?? p?.email ?? "Member";
+  }
 
   const bankAndCashSummary = consolidateFiatBalances(
     accounts
-      .filter((a) => !a.is_cash_pool && !isCryptoCurrency(a.currency))
+      .filter((a) => !a.is_cash_pool && !isCryptoCurrency(a.currency) && a.account_type !== "crypto")
       .map((a) => ({ currency: a.currency, balance: extractBal(a.ledger_accounts) })),
     baseCcy,
     rates
   );
-
   const poolSummary = consolidateFiatBalances(
     accounts
       .filter((a) => a.is_cash_pool)
@@ -96,7 +162,6 @@ export default async function DashboardPage() {
     baseCcy,
     rates
   );
-
   const cryptoSummary = consolidateFiatBalances(
     accounts
       .filter((a) => isCryptoCurrency(a.currency) || a.account_type === "crypto")
@@ -104,15 +169,23 @@ export default async function DashboardPage() {
     baseCcy,
     rates
   );
-
   const envelopeSummary = consolidateFiatBalances(
-    (envelopesRes.data ?? []).map((e) => ({ currency: e.currency, balance: extractBal(e.ledger_accounts) })),
+    envelopes.map((e) => ({ currency: e.currency, balance: extractBal(e.ledger_accounts) })),
     baseCcy,
     rates
   );
-
   const savingsSummary = consolidateFiatBalances(
     (savingsRes.data ?? []).map((s) => ({ currency: s.currency, balance: extractBal(s.ledger_accounts) })),
+    baseCcy,
+    rates
+  );
+  const custodySummary = consolidateFiatBalances(
+    (custodyRes.data ?? []).map((c) => ({ currency: c.currency, balance: String(c.cached_balance) })),
+    baseCcy,
+    rates
+  );
+  const reimbSummary = consolidateFiatBalances(
+    (pendingReimbRes.data ?? []).map((r) => ({ currency: r.currency, balance: String(r.amount) })),
     baseCcy,
     rates
   );
@@ -122,13 +195,95 @@ export default async function DashboardPage() {
       ...bankAndCashSummary.unconvertedCurrencies,
       ...envelopeSummary.unconvertedCurrencies,
       ...savingsSummary.unconvertedCurrencies,
+      ...custodySummary.unconvertedCurrencies,
     ])
   );
 
-  const pendingTotal =
-    (pendingWithdrawalsRes.count ?? 0) +
-    (pendingReimbRes.count ?? 0) +
-    (pendingTransfersRes.count ?? 0);
+  // Weekly & Monthly spending (base currency)
+  const monthlySpend = consolidateFiatBalances(
+    expenses.map((e) => ({ currency: e.currency, balance: String(e.amount) })),
+    baseCcy,
+    rates
+  ).baseTotal;
+  const weeklySpend = consolidateFiatBalances(
+    expenses
+      .filter((e) => e.occurred_at >= weekStartIso)
+      .map((e) => ({ currency: e.currency, balance: String(e.amount) })),
+    baseCcy,
+    rates
+  ).baseTotal;
+
+  // Chart data
+  const envById = new Map(envelopes.map((e) => [e.id as string, e]));
+  const envelopeChartData = envelopes
+    .filter((e) => e.currency === baseCcy)
+    .slice(0, 8)
+    .map((e) => ({
+      name: String(e.name).slice(0, 14),
+      balance: Number(extractBal(e.ledger_accounts)),
+      target: Number(e.monthly_target),
+    }));
+
+  const spendByEnvMap = new Map<string, { name: string; value: number; color: string }>();
+  const merchantTotals = new Map<string, number>();
+  for (const exp of expenses) {
+    const conv = convertAmount(String(exp.amount), exp.currency as string, baseCcy, rates);
+    const val = conv ? conv.converted.toNumber() : 0;
+    if (exp.envelope_id && envById.has(exp.envelope_id as string)) {
+      const env = envById.get(exp.envelope_id as string)!;
+      const cur = spendByEnvMap.get(exp.envelope_id as string) ?? {
+        name: env.name as string,
+        value: 0,
+        color: (env.color as string) || "#0f766e",
+      };
+      cur.value += val;
+      spendByEnvMap.set(exp.envelope_id as string, cur);
+    }
+    if (exp.merchant_name) {
+      merchantTotals.set(
+        exp.merchant_name as string,
+        (merchantTotals.get(exp.merchant_name as string) ?? 0) + val
+      );
+    }
+  }
+  const spendingChartData = Array.from(spendByEnvMap.values());
+  const topMerchants = Array.from(merchantTotals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5);
+
+  // Upcoming scheduled payments
+  const upcomingPayments = (schedRes.data ?? [])
+    .map((s) => {
+      const env = envById.get(s.envelope_id as string);
+      if (!env) return null;
+      const bal = extractBal(env.ledger_accounts);
+      const calc = calculateScheduledFunding({
+        targetAmount: String(s.target_payment_amount),
+        currentBalance: bal,
+        currency: env.currency as string,
+        interval: s.payment_interval as PaymentInterval,
+        customIntervalMonths: (s.custom_interval_months as number | null) ?? null,
+        fundingStartDate: s.funding_start_date as string,
+        nextPaymentDate: s.next_payment_date as string,
+        configuredMonthlyContribution: String(s.monthly_contribution),
+      });
+      return {
+        id: s.id as string,
+        envelopeId: env.id as string,
+        name: env.name as string,
+        currency: env.currency as string,
+        dueDate: s.next_payment_date as string,
+        target: calc.targetAmount.toNumber(),
+        balance: calc.currentBalance.toNumber(),
+        expected: calc.expectedByToday.toNumber(),
+        gap: calc.fundingShortfall.toNumber(),
+        daysRemaining: calc.daysRemaining,
+        status: calc.status,
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => x !== null)
+    .sort((a, b) => a.daysRemaining - b.daysRemaining)
+    .slice(0, 5);
 
   const recentTxs = txRes.data ?? [];
 
@@ -138,14 +293,17 @@ export default async function DashboardPage() {
         <div>
           <h1 className="text-2xl font-bold tracking-tight">Household Overview</h1>
           <p className="text-sm text-muted-foreground">
-            Consolidated in {baseCcy} · Original currencies and crypto holdings remain strictly segregated.
+            Consolidated in {baseCcy} · Original currencies and crypto holdings remain segregated.
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
           <Button asChild variant="outline" size="sm">
+            <Link href="/reports">Reports</Link>
+          </Button>
+          <Button asChild variant="outline" size="sm">
             <Link href="/accounts">
               <Landmark className="h-4 w-4" />
-              Manage Accounts
+              Accounts
             </Link>
           </Button>
           <Button asChild size="sm">
@@ -162,15 +320,13 @@ export default async function DashboardPage() {
           <AlertTriangle className="h-4 w-4" />
           <AlertTitle>Missing exchange rates</AlertTitle>
           <AlertDescription>
-            Balances in <strong>{missingRates.join(", ")}</strong> are excluded from the {baseCcy} total until you add an exchange rate in{" "}
-            <Link href="/accounts" className="underline font-medium">
-              Accounts &amp; FX Rates
-            </Link>
-            .
+            Balances in <strong>{missingRates.join(", ")}</strong> are excluded from {baseCcy} totals until you add an exchange rate in{" "}
+            <Link href="/accounts" className="underline font-medium">Accounts &amp; FX Rates</Link>.
           </AlertDescription>
         </Alert>
       ) : null}
 
+      {/* Section A: Financial Overview */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
@@ -183,11 +339,7 @@ export default async function DashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            {Object.keys(bankAndCashSummary.byCurrency).length > 0
-              ? Object.entries(bankAndCashSummary.byCurrency)
-                  .map(([ccy, val]) => formatMoney(val, ccy))
-                  .join(" · ")
-              : "No bank or cash accounts added yet"}
+            {Object.entries(bankAndCashSummary.byCurrency).map(([c, v]) => formatMoney(v, c)).join(" · ") || "No accounts yet"}
           </CardContent>
         </Card>
 
@@ -202,7 +354,7 @@ export default async function DashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Unallocated household cash ready for envelopes
+            Available for envelope allocation
           </CardContent>
         </Card>
 
@@ -217,7 +369,7 @@ export default async function DashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            {(envelopesRes.data ?? []).length} active envelopes
+            {envelopes.length} active · Custody held: {formatMoney(custodySummary.baseTotal, baseCcy)}
           </CardContent>
         </Card>
 
@@ -232,7 +384,7 @@ export default async function DashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Protected by mandatory approval rules
+            Spent 7d: {formatMoney(weeklySpend, baseCcy)} · Month: {formatMoney(monthlySpend, baseCcy)}
           </CardContent>
         </Card>
       </div>
@@ -240,20 +392,166 @@ export default async function DashboardPage() {
       {Object.keys(cryptoSummary.cryptoByCurrency).length > 0 ? (
         <Card>
           <CardHeader className="pb-2">
-            <CardTitle className="text-sm font-semibold">Crypto Holdings (Segregated from Fiat)</CardTitle>
-            <CardDescription>Displayed in exact native asset quantities.</CardDescription>
+            <CardTitle className="text-sm font-semibold">Crypto Holdings (Segregated)</CardTitle>
           </CardHeader>
-          <CardContent className="flex flex-wrap gap-3">
-            {Object.entries(cryptoSummary.cryptoByCurrency).map(([ccy, val]) => (
-              <Badge key={ccy} variant="outline" className="px-3 py-1.5 text-sm tabular-nums">
-                {formatMoney(val, ccy)}
+          <CardContent className="flex flex-wrap gap-2">
+            {Object.entries(cryptoSummary.cryptoByCurrency).map(([c, v]) => (
+              <Badge key={c} variant="outline" className="px-3 py-1.5 text-sm tabular-nums">
+                {formatMoney(v, c)}
               </Badge>
             ))}
           </CardContent>
         </Card>
       ) : null}
 
+      {/* Sections B & E: Recharts Analytics */}
+      <DashboardCharts
+        envelopeData={envelopeChartData}
+        spendingData={spendingChartData}
+        baseCurrency={baseCcy}
+      />
+
+      {/* Sections C, D, F, G */}
       <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <Card className="lg:col-span-2">
+          <CardHeader className="flex flex-row items-center justify-between">
+            <div>
+              <CardTitle className="flex items-center gap-2">
+                <CalendarClock className="h-4 w-4 text-primary" />
+                Upcoming Scheduled Payments
+              </CardTitle>
+              <CardDescription>Funding status and shortfalls</CardDescription>
+            </div>
+            <Button asChild variant="ghost" size="sm">
+              <Link href="/envelopes">Envelopes <ArrowRight className="h-4 w-4" /></Link>
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {upcomingPayments.length === 0 ? (
+              <p className="text-sm text-muted-foreground py-4 text-center">
+                No scheduled funding envelopes yet.
+              </p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Payment</TableHead>
+                    <TableHead>Due</TableHead>
+                    <TableHead className="text-right">Balance / Target</TableHead>
+                    <TableHead className="text-right">Shortfall</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {upcomingPayments.map((p) => (
+                    <TableRow key={p.id}>
+                      <TableCell>
+                        <Link href={`/envelopes/${p.envelopeId}`} className="font-medium hover:text-primary hover:underline">
+                          {p.name}
+                        </Link>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">
+                        {formatShortDate(p.dueDate)} ({p.daysRemaining}d)
+                      </TableCell>
+                      <TableCell className="text-right tabular-nums text-xs">
+                        {formatMoney(p.balance, p.currency)} / {formatMoney(p.target, p.currency)}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <Badge variant={p.gap > 0 ? "warning" : "success"} className="tabular-nums">
+                          {p.gap > 0 ? formatMoney(p.gap, p.currency) : "On track"}
+                        </Badge>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader>
+            <CardTitle className="flex items-center gap-2">
+              <HandCoins className="h-4 w-4 text-primary" />
+              Pending Actions &amp; Accountability
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2.5 text-sm">
+            <Link href="/savings" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+              <span>Savings approvals</span>
+              <Badge variant={pendingWithdrawalsRes.count ? "warning" : "secondary"}>
+                {pendingWithdrawalsRes.count ?? 0}
+              </Badge>
+            </Link>
+            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+              <span>Pending reimbursements</span>
+              <Badge variant={pendingReimbRes.data?.length ? "warning" : "secondary"}>
+                {pendingReimbRes.data?.length ?? 0} ({formatMoney(reimbSummary.baseTotal, baseCcy)})
+              </Badge>
+            </Link>
+            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+              <span>Cash transfers awaiting receipt</span>
+              <Badge variant={pendingTransfersRes.count ? "info" : "secondary"}>
+                {pendingTransfersRes.count ?? 0}
+              </Badge>
+            </Link>
+            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+              <span>Open spending missions</span>
+              <Badge variant={openMissionsRes.count ? "info" : "secondary"}>
+                {openMissionsRes.count ?? 0}
+              </Badge>
+            </Link>
+            <Link href="/requests" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+              <span>Active money requests</span>
+              <Badge variant={pendingMoneyReqRes.count ? "warning" : "secondary"}>
+                {pendingMoneyReqRes.count ?? 0}
+              </Badge>
+            </Link>
+            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+              <span>Cash discrepancies</span>
+              <Badge variant={openDiscRes.count ? "destructive" : "secondary"}>
+                {openDiscRes.count ?? 0}
+              </Badge>
+            </Link>
+          </CardContent>
+        </Card>
+      </div>
+
+      {/* Member Custody & Top Merchants + Recent Activity */}
+      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+        <Card>
+          <CardHeader>
+            <CardTitle>Member Cash Custody</CardTitle>
+            <CardDescription>Unsettled cash held by each member</CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-2 text-sm">
+            {(custodyRes.data ?? []).filter((c) => Number(c.cached_balance) > 0).length === 0 ? (
+              <p className="text-xs text-muted-foreground py-2">No unsettled cash in custody.</p>
+            ) : (
+              (custodyRes.data ?? [])
+                .filter((c) => Number(c.cached_balance) > 0)
+                .map((c, idx) => (
+                  <div key={idx} className="flex justify-between rounded-lg border border-border px-3 py-2">
+                    <span>{memberNameMap[c.owner_user_id as string] ?? "Member"}</span>
+                    <span className="font-semibold tabular-nums">
+                      {formatMoney(String(c.cached_balance), c.currency as string)}
+                    </span>
+                  </div>
+                ))
+            )}
+            {topMerchants.length > 0 ? (
+              <div className="pt-3 border-t border-border space-y-1.5">
+                <p className="text-xs font-semibold text-muted-foreground">Top Merchants (This Month)</p>
+                {topMerchants.map(([name, val]) => (
+                  <div key={name} className="flex justify-between text-xs">
+                    <span className="truncate">{name}</span>
+                    <span className="tabular-nums font-medium">{formatMoney(val, baseCcy)}</span>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+          </CardContent>
+        </Card>
+
         <Card className="lg:col-span-2">
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
@@ -261,27 +559,18 @@ export default async function DashboardPage() {
               <CardDescription>Immutable double-entry transactions</CardDescription>
             </div>
             <Button asChild variant="ghost" size="sm">
-              <Link href="/timeline">
-                View all
-                <ArrowRight className="h-4 w-4" />
-              </Link>
+              <Link href="/timeline">View timeline <ArrowRight className="h-4 w-4" /></Link>
             </Button>
           </CardHeader>
           <CardContent>
             {recentTxs.length === 0 ? (
-              <div className="rounded-lg border border-dashed border-border p-8 text-center space-y-3">
-                <p className="text-sm font-medium">No transactions recorded yet</p>
-                <p className="text-xs text-muted-foreground max-w-sm mx-auto">
-                  Start by adding your bank accounts or recording your opening balance and salary inside the Accounts module.
-                </p>
-                <Button asChild size="sm">
-                  <Link href="/accounts">Add your first account</Link>
-                </Button>
-              </div>
+              <p className="text-sm text-muted-foreground text-center py-6">
+                No transactions yet. Add your accounts and start allocating funds.
+              </p>
             ) : (
               <div className="divide-y divide-border">
                 {recentTxs.map((tx) => (
-                  <div key={tx.id} className="flex items-center justify-between py-3 gap-4">
+                  <div key={tx.id} className="flex items-center justify-between py-2.5 gap-4">
                     <div className="min-w-0">
                       <p className="text-sm font-medium truncate">{tx.description}</p>
                       <p className="text-xs text-muted-foreground">
@@ -300,41 +589,6 @@ export default async function DashboardPage() {
                 ))}
               </div>
             )}
-          </CardContent>
-        </Card>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <HandCoins className="h-4 w-4 text-primary" />
-              Pending Actions
-            </CardTitle>
-            <CardDescription>Items requiring household confirmation</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3 text-sm">
-            <div className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5">
-              <span>Savings approvals</span>
-              <Badge variant={pendingWithdrawalsRes.count ? "warning" : "secondary"}>
-                {pendingWithdrawalsRes.count ?? 0}
-              </Badge>
-            </div>
-            <div className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5">
-              <span>Pending reimbursements</span>
-              <Badge variant={pendingReimbRes.count ? "warning" : "secondary"}>
-                {pendingReimbRes.count ?? 0}
-              </Badge>
-            </div>
-            <div className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5">
-              <span>Cash transfers awaiting receipt</span>
-              <Badge variant={pendingTransfersRes.count ? "info" : "secondary"}>
-                {pendingTransfersRes.count ?? 0}
-              </Badge>
-            </div>
-            {pendingTotal === 0 ? (
-              <p className="text-xs text-muted-foreground pt-1">
-                Everything is settled and up to date.
-              </p>
-            ) : null}
           </CardContent>
         </Card>
       </div>

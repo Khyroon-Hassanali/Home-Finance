@@ -1,16 +1,25 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
   AlertTriangle,
+  CloudOff,
   Loader2,
   Paperclip,
   Plus,
   Receipt,
+  RefreshCw,
   Search,
 } from "lucide-react";
+import {
+  deletePendingExpense,
+  getPendingExpenses,
+  queuePendingExpense,
+  type PendingExpenseDraft,
+} from "@/lib/pwa/offline-queue";
+import { generateIdempotencyKey } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -108,6 +117,57 @@ export function ExpensesClient({
   const [category, setCategory] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [pendingQueue, setPendingQueue] = useState<PendingExpenseDraft[]>([]);
+  const [syncing, setSyncing] = useState(false);
+
+  const loadPending = useCallback(async () => {
+    try {
+      const items = await getPendingExpenses();
+      setPendingQueue(items.filter((i) => i.householdId === householdId));
+    } catch {
+      // IndexedDB unavailable in private contexts
+    }
+  }, [householdId]);
+
+  useEffect(() => {
+    loadPending();
+  }, [loadPending]);
+
+  async function handleSyncPending() {
+    if (!navigator.onLine) {
+      toast.error("Still offline — reconnect to synchronize pending expenses.");
+      return;
+    }
+    setSyncing(true);
+    try {
+      const engine = new FinancialEngine(createClient());
+      let synced = 0;
+      for (const draft of pendingQueue) {
+        await engine.recordExpense({
+          householdId: draft.householdId,
+          envelopeId: draft.envelopeId,
+          amount: draft.amount,
+          currency: draft.currency,
+          description: draft.description,
+          missionId: draft.missionId ?? null,
+          sourceLedgerAccountId: draft.sourceLedgerAccountId ?? null,
+          merchantName: draft.merchantName ?? null,
+          category: draft.category ?? null,
+          paymentMethod: draft.paymentMethod ?? "cash",
+          idempotencyKey: draft.idempotencyKey,
+        });
+        await deletePendingExpense(draft.idempotencyKey);
+        synced += 1;
+      }
+      toast.success(`Synchronized ${synced} pending expense(s)`);
+      await loadPending();
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Sync failed");
+    } finally {
+      setSyncing(false);
+    }
+  }
 
   const selectedEnv = envelopes.find((e) => e.id === envelopeId);
   const selectedMission = openMissions.find((m) => m.id === missionId);
@@ -142,6 +202,29 @@ export function ExpensesClient({
     e.preventDefault();
     setBusy(true);
     try {
+      if (typeof navigator !== "undefined" && !navigator.onLine) {
+        await queuePendingExpense({
+          idempotencyKey: generateIdempotencyKey("offexp"),
+          householdId,
+          envelopeId: envelopeId || null,
+          amount: Number(amount),
+          currency: effectiveCurrency,
+          description,
+          missionId: sourceMode === "mission" ? missionId : null,
+          sourceLedgerAccountId: sourceMode === "account" ? sourceAccountId : null,
+          merchantName: merchantName || null,
+          category: category || null,
+          paymentMethod,
+          createdAt: new Date().toISOString(),
+        });
+        toast.warning("Offline: Expense queued as Pending Sync (not completed until confirmed by server).");
+        setOpen(false);
+        setAmount("");
+        setDescription("");
+        await loadPending();
+        return;
+      }
+
       const supabase = createClient();
       let receiptPath: string | null = null;
 
@@ -375,6 +458,21 @@ export function ExpensesClient({
           </Dialog>
         ) : null}
       </div>
+
+      {/* Offline Pending Sync Queue */}
+      {pendingQueue.length > 0 ? (
+        <Alert variant="warning">
+          <CloudOff className="h-4 w-4" />
+          <AlertTitle>{pendingQueue.length} expense(s) Pending Sync (Not Completed)</AlertTitle>
+          <AlertDescription className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between mt-1">
+            <span>These drafts are stored locally with unique idempotency keys until accepted by PostgreSQL.</span>
+            <Button size="sm" variant="outline" disabled={syncing} onClick={handleSyncPending}>
+              {syncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <RefreshCw className="h-3.5 w-3.5" />}
+              Sync Now
+            </Button>
+          </AlertDescription>
+        </Alert>
+      ) : null}
 
       {/* Filters */}
       <div className="flex flex-col gap-3 sm:flex-row">

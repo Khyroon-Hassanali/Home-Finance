@@ -1,0 +1,173 @@
+import { NextRequest, NextResponse } from "next/server";
+import { timingSafeEqual } from "node:crypto";
+import webpush from "web-push";
+import { addDays, format } from "date-fns";
+import { createServiceRoleClient } from "@/lib/supabase/server";
+
+function isAuthorizedCron(request: NextRequest): boolean {
+  const secret = process.env.CRON_SECRET;
+  if (!secret || secret.length < 16) return false;
+  const auth = request.headers.get("authorization") ?? "";
+  const expected = `Bearer ${secret}`;
+  const a = Buffer.from(auth);
+  const b = Buffer.from(expected);
+  if (a.length !== b.length) return false;
+  return timingSafeEqual(a, b);
+}
+
+export async function GET(request: NextRequest) {
+  if (!isAuthorizedCron(request)) {
+    return NextResponse.json({ error: "Unauthorized cron invocation" }, { status: 401 });
+  }
+
+  const supabase = createServiceRoleClient();
+  const todayStr = format(new Date(), "yyyy-MM-dd");
+  const soonStr = format(addDays(new Date(), 7), "yyyy-MM-dd");
+  const todayDay = new Date().getDate();
+
+  const vapidPublic = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY;
+  const vapidPrivate = process.env.VAPID_PRIVATE_KEY;
+  const vapidSubject = process.env.VAPID_SUBJECT ?? "mailto:admin@hearthledger.local";
+  const pushReady = Boolean(vapidPublic && vapidPrivate);
+  if (pushReady && vapidPublic && vapidPrivate) {
+    webpush.setVapidDetails(vapidSubject, vapidPublic, vapidPrivate);
+  }
+
+  let createdCount = 0;
+
+  const { data: households } = await supabase
+    .from("households")
+    .select("id, name, expected_salary_day, budget_start_day");
+
+  for (const hh of households ?? []) {
+    const { data: members } = await supabase
+      .from("household_members")
+      .select("user_id")
+      .eq("household_id", hh.id)
+      .eq("status", "active");
+    const memberIds = (members ?? []).map((m) => m.user_id as string);
+    if (memberIds.length === 0) continue;
+
+    const toInsert: Array<{
+      household_id: string;
+      user_id: string;
+      category: string;
+      title: string;
+      body: string;
+      action_url: string;
+    }> = [];
+
+    // 1. Upcoming / overdue scheduled payments within 7 days
+    const { data: dueCycles } = await supabase
+      .from("scheduled_payment_cycles")
+      .select("due_date, target_amount, currency, envelopes(name)")
+      .eq("household_id", hh.id)
+      .in("status", ["upcoming", "overdue"])
+      .lte("due_date", soonStr);
+
+    for (const c of dueCycles ?? []) {
+      const env = (Array.isArray(c.envelopes) ? c.envelopes[0] : c.envelopes) as { name?: string } | null;
+      const isOverdue = String(c.due_date) < todayStr;
+      for (const uid of memberIds) {
+        toInsert.push({
+          household_id: hh.id as string,
+          user_id: uid,
+          category: isOverdue ? "overdue_funding" : "upcoming_payment",
+          title: isOverdue ? `Overdue: ${env?.name ?? "Scheduled Payment"}` : `Upcoming: ${env?.name ?? "Scheduled Payment"}`,
+          body: `Payment of ${c.target_amount} ${c.currency} due on ${c.due_date}.`,
+          action_url: "/envelopes",
+        });
+      }
+    }
+
+    // 2. Overdue open spending missions
+    const { data: overdueMissions } = await supabase
+      .from("spending_missions")
+      .select("custodian_user_id, purpose, expected_completion_date")
+      .eq("household_id", hh.id)
+      .in("status", ["open", "partially_settled"])
+      .lt("expected_completion_date", todayStr);
+
+    for (const m of overdueMissions ?? []) {
+      toInsert.push({
+        household_id: hh.id as string,
+        user_id: m.custodian_user_id as string,
+        category: "cash_return",
+        title: "Unsettled spending mission",
+        body: `Mission "${m.purpose}" passed its target date (${m.expected_completion_date}). Please record expenses or return cash.`,
+        action_url: "/custody",
+      });
+    }
+
+    // 3. Daily cash reconciliation reminders for members holding cash custody > 0
+    const { data: custodyRows } = await supabase
+      .from("ledger_accounts")
+      .select("owner_user_id, currency, cached_balance")
+      .eq("household_id", hh.id)
+      .eq("kind", "custody")
+      .gt("cached_balance", 0);
+
+    for (const c of custodyRows ?? []) {
+      if (!c.owner_user_id) continue;
+      toInsert.push({
+        household_id: hh.id as string,
+        user_id: c.owner_user_id as string,
+        category: "reconciliation",
+        title: "Daily cash reconciliation reminder",
+        body: `Please verify your physical cash (${c.cached_balance} ${c.currency} expected in custody).`,
+        action_url: "/custody",
+      });
+    }
+
+    // 4. Salary day / budget period start reminders
+    if (todayDay === Number(hh.expected_salary_day)) {
+      for (const uid of memberIds) {
+        toInsert.push({
+          household_id: hh.id as string,
+          user_id: uid,
+          category: "salary_reminder",
+          title: "Expected salary day",
+          body: `Confirm when salary funds arrive in ${hh.name} and allocate the Monthly Cash Pool.`,
+          action_url: "/envelopes",
+        });
+      }
+    }
+
+    if (toInsert.length > 0) {
+      await supabase.from("notifications").insert(toInsert);
+      createdCount += toInsert.length;
+
+      if (pushReady) {
+        const { data: prefs } = await supabase
+          .from("notification_preferences")
+          .select("user_id, push_subscription")
+          .eq("household_id", hh.id)
+          .eq("push_enabled", true);
+
+        for (const p of prefs ?? []) {
+          const sub = p.push_subscription as webpush.PushSubscription | null;
+          if (!sub?.endpoint) continue;
+          const userAlerts = toInsert.filter((n) => n.user_id === p.user_id);
+          if (userAlerts.length === 0) continue;
+          try {
+            await webpush.sendNotification(
+              sub,
+              JSON.stringify({
+                title: userAlerts[0]!.title,
+                body:
+                  userAlerts.length > 1
+                    ? `${userAlerts[0]!.body} (+${userAlerts.length - 1} more alerts)`
+                    : userAlerts[0]!.body,
+                url: userAlerts[0]!.action_url,
+              })
+            );
+          } catch {
+            // Subscription may have expired; ignore individual send errors
+          }
+        }
+      }
+    }
+  }
+
+  return NextResponse.json({ ok: true, notificationsCreated: createdCount });
+}

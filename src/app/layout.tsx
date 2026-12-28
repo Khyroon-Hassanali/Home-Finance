@@ -10,6 +10,12 @@ export const metadata: Metadata = {
   },
   description:
     "Double-entry household budgeting, physical cash envelopes, cash custody tracking, multi-currency accounts, and dual-approval savings.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "HearthLedger",
+  },
 };
 
 export const viewport: Viewport = {
