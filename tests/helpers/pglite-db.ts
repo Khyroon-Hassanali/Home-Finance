@@ -8,6 +8,8 @@ const MIGRATION_FILES = [
   "0003_rls_and_immutability.sql",
   "0004_ledger_rpc_functions.sql",
   "0005_rpc_enhancements.sql",
+  "0006_supabase_hardening_and_storage.sql",
+  "0007_revoke_public_rpc_and_rls_initplan.sql",
 ];
 
 export interface TestDb {

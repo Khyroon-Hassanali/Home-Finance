@@ -81,4 +81,7 @@ Status legend: `[x]` completed & verified, `[/]` in progress, `[ ]` pending, `[!
 ## Phase 12 — Deployment Readiness (Checkpoint 3)
 - [x] `vercel.json` daily cron config & `.env.example`
 - [x] `README.md`, `docs/DEPLOYMENT.md`, `docs/BACKUPS.md`, `docs/USER_GUIDE.md`
-- [ ] Connect live GitHub repo, Supabase project credentials & Vercel production env vars (user action)
+- [x] Connect live Supabase project `home-finance` (`fuwqiasfvutiuxnmdsbu`, PostgreSQL 17, `eu-west-1`)
+- [x] Apply migrations `0001`–`0007` (hardening, `receipts` Storage RLS, revoked `anon`/`PUBLIC` RPC execute, `(select auth.uid())` RLS initplan optimization)
+- [x] Write gitignored `.env.local` with Supabase project URL & publishable key
+- [ ] Push GitHub repo, add `SUPABASE_SERVICE_ROLE_KEY` / `CRON_SECRET` / VAPID keys & deploy to Vercel (user action)
