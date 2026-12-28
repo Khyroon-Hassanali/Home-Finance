@@ -6,12 +6,14 @@ import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { AlertCircle, Loader2, Lock } from "lucide-react";
+import { AlertCircle, Loader2, Lock, Sparkles } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 const loginSchema = z.object({
@@ -25,7 +27,14 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const missingEnv = searchParams.get("setup") === "missing-env" || !isSupabaseConfigured();
-  const [serverError, setServerError] = useState<string | null>(null);
+  const nextPath = searchParams.get("next") ?? "/dashboard";
+  const callbackError = searchParams.get("error");
+  const [serverError, setServerError] = useState<string | null>(
+    callbackError === "auth_callback_failed"
+      ? "Authentication callback failed. Please try signing in again."
+      : callbackError
+  );
+  const [suggestSignupEmail, setSuggestSignupEmail] = useState<string | null>(null);
 
   const form = useForm<LoginValues>({
     resolver: zodResolver(loginSchema),
@@ -34,6 +43,7 @@ function LoginForm() {
 
   async function onSubmit(values: LoginValues) {
     setServerError(null);
+    setSuggestSignupEmail(null);
     if (!isSupabaseConfigured()) {
       setServerError("Supabase environment variables are not configured in .env.local.");
       return;
@@ -47,23 +57,31 @@ function LoginForm() {
 
     if (error) {
       setServerError(error.message);
+      if (error.message.toLowerCase().includes("invalid login credentials")) {
+        setSuggestSignupEmail(values.email);
+      }
       return;
     }
 
-    const next = searchParams.get("next");
-    router.push(next && next.startsWith("/") ? next : "/");
+    router.push(nextPath.startsWith("/") ? nextPath : "/dashboard");
     router.refresh();
   }
 
   return (
     <Card className="shadow-md">
       <CardHeader className="space-y-2">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-          <Lock className="h-5 w-5" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+            <Lock className="h-5 w-5" />
+          </div>
+          <Badge variant="outline" className="gap-1 border-primary/30 text-primary bg-accent/50">
+            <Sparkles className="h-3 w-3" />
+            14-day free trial
+          </Badge>
         </div>
         <CardTitle className="text-xl">Sign in to HearthLedger</CardTitle>
         <CardDescription>
-          Access your household ledger, envelopes, custody tracker, and savings approvals.
+          Sign in with Gmail, Outlook, or email. New accounts automatically start a 14-day free trial.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
@@ -82,9 +100,40 @@ function LoginForm() {
         {serverError ? (
           <Alert variant="destructive">
             <AlertCircle className="h-4 w-4" />
-            <AlertDescription>{serverError}</AlertDescription>
+            <AlertDescription className="space-y-2">
+              <p>{serverError}</p>
+              {suggestSignupEmail ? (
+                <p className="text-xs">
+                  Don&apos;t have an account yet?{" "}
+                  <Link
+                    href={`/register?email=${encodeURIComponent(suggestSignupEmail)}`}
+                    className="font-semibold underline hover:opacity-80"
+                  >
+                    Create one with {suggestSignupEmail} and start your 14-day free trial
+                  </Link>
+                </p>
+              ) : null}
+            </AlertDescription>
           </Alert>
         ) : null}
+
+        <OAuthButtons
+          mode="login"
+          nextPath={nextPath}
+          onError={(msg) => {
+            setSuggestSignupEmail(null);
+            setServerError(msg);
+          }}
+        />
+
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center">
+            <span className="w-full border-t border-border" />
+          </div>
+          <div className="relative flex justify-center text-xs uppercase">
+            <span className="bg-card px-2 text-muted-foreground">or sign in with email</span>
+          </div>
+        </div>
 
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
@@ -128,7 +177,7 @@ function LoginForm() {
         <p className="text-center text-sm text-muted-foreground">
           New household?{" "}
           <Link href="/register" className="font-medium text-primary hover:underline">
-            Create an account
+            Start your 14-day free trial
           </Link>
         </p>
       </CardContent>

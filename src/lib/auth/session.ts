@@ -1,6 +1,30 @@
+import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import { createServerSupabaseClient, isServerSupabaseConfigured } from "@/lib/supabase/server";
 import type { Household, HouseholdMembership } from "@/lib/finance/types";
+import {
+  computeSubscriptionStatus,
+  DEFAULT_PLANS,
+  normalizePlanRow,
+  type ComputedSubscription,
+  type HouseholdSubscription,
+} from "@/lib/saas/plans";
+
+export const ACTIVE_HOUSEHOLD_COOKIE = "hl_active_household";
+
+export interface UserAppearanceSettings {
+  theme: string;
+  color_scheme: string;
+  ui_radius: string;
+  ui_density: string;
+}
+
+export interface HouseholdSummary {
+  id: string;
+  name: string;
+  base_currency: string;
+  role: HouseholdMembership["role"];
+}
 
 export interface AuthenticatedHouseholdContext {
   user: {
@@ -10,6 +34,10 @@ export interface AuthenticatedHouseholdContext {
   };
   membership: HouseholdMembership;
   household: Household;
+  households: HouseholdSummary[];
+  subscription: ComputedSubscription;
+  isFounder: boolean;
+  userSettings: UserAppearanceSettings;
 }
 
 export async function getActiveHouseholdContext(): Promise<AuthenticatedHouseholdContext | null> {
@@ -26,50 +54,122 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     redirect("/login");
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("full_name, email")
-    .eq("id", user.id)
-    .maybeSingle();
+  const cookieStore = await cookies();
+  const preferredHouseholdId = cookieStore.get(ACTIVE_HOUSEHOLD_COOKIE)?.value ?? null;
 
-  const { data: membershipRow } = await supabase
-    .from("household_members")
-    .select("id, household_id, user_id, role, status, permissions, households (*)")
-    .eq("user_id", user.id)
-    .eq("status", "active")
-    .order("joined_at", { ascending: true })
-    .limit(1)
-    .maybeSingle();
+  const [profileRes, membershipsRes, settingsRes] = await Promise.all([
+    supabase
+      .from("profiles")
+      .select("full_name, email")
+      .eq("id", user.id)
+      .maybeSingle(),
+    supabase
+      .from("household_members")
+      .select("id, household_id, user_id, role, status, permissions, households (*)")
+      .eq("user_id", user.id)
+      .eq("status", "active")
+      .order("joined_at", { ascending: true }),
+    supabase
+      .from("user_settings")
+      .select("theme, color_scheme, ui_radius, ui_density")
+      .eq("user_id", user.id)
+      .maybeSingle(),
+  ]);
 
-  if (!membershipRow || !membershipRow.households) {
+  const membershipRows = (membershipsRes.data ?? []).filter((row) => Boolean(row.households));
+  if (membershipRows.length === 0) {
+    return null;
+  }
+
+  const selectedRow =
+    (preferredHouseholdId
+      ? membershipRows.find((r) => r.household_id === preferredHouseholdId)
+      : null) ?? membershipRows[0];
+
+  if (!selectedRow) {
     return null;
   }
 
   const household = (
-    Array.isArray(membershipRow.households)
-      ? membershipRow.households[0]
-      : membershipRow.households
+    Array.isArray(selectedRow.households)
+      ? selectedRow.households[0]
+      : selectedRow.households
   ) as Household;
+
+  const households: HouseholdSummary[] = membershipRows.map((row) => {
+    const h = (Array.isArray(row.households) ? row.households[0] : row.households) as Household;
+    return {
+      id: h.id,
+      name: h.name,
+      base_currency: h.base_currency,
+      role: row.role as HouseholdMembership["role"],
+    };
+  });
+
+  // Fetch subscription + plan catalog (gracefully falls back if migration 0008 hasn't been applied yet)
+  let subscription: ComputedSubscription = computeSubscriptionStatus(null, DEFAULT_PLANS[1] ?? null);
+  try {
+    const { data: subRow } = await supabase
+      .from("household_subscriptions")
+      .select("*")
+      .eq("household_id", household.id)
+      .maybeSingle();
+
+    if (subRow) {
+      const { data: planRow } = await supabase
+        .from("subscription_plans")
+        .select("*")
+        .eq("code", String(subRow.plan_code))
+        .maybeSingle();
+
+      subscription = computeSubscriptionStatus(
+        subRow as HouseholdSubscription,
+        planRow ? normalizePlanRow(planRow as Record<string, unknown>) : null
+      );
+    }
+  } catch {
+    subscription = computeSubscriptionStatus(null, DEFAULT_PLANS[1] ?? null);
+  }
+
+  const userSettings: UserAppearanceSettings = {
+    theme: (settingsRes.data?.theme as string | undefined) ?? "system",
+    color_scheme: (settingsRes.data?.color_scheme as string | undefined) ?? "emerald",
+    ui_radius: (settingsRes.data?.ui_radius as string | undefined) ?? "default",
+    ui_density: (settingsRes.data?.ui_density as string | undefined) ?? "comfortable",
+  };
+
+  // Check whether current user is a Founder account (gracefully defaults to false before migration 0009)
+  let isFounder = false;
+  try {
+    const { data: founderFlag } = await supabase.rpc("is_founder_account");
+    isFounder = Boolean(founderFlag);
+  } catch {
+    isFounder = false;
+  }
 
   return {
     user: {
       id: user.id,
-      email: user.email ?? profile?.email ?? "",
+      email: user.email ?? profileRes.data?.email ?? "",
       fullName:
-        profile?.full_name ??
+        profileRes.data?.full_name ??
         (user.user_metadata?.full_name as string | undefined) ??
         user.email?.split("@")[0] ??
         "Member",
     },
     membership: {
-      id: membershipRow.id as string,
-      household_id: membershipRow.household_id as string,
-      user_id: membershipRow.user_id as string,
-      role: membershipRow.role as HouseholdMembership["role"],
-      status: membershipRow.status as HouseholdMembership["status"],
-      permissions: (membershipRow.permissions ?? {}) as Record<string, boolean>,
+      id: selectedRow.id as string,
+      household_id: selectedRow.household_id as string,
+      user_id: selectedRow.user_id as string,
+      role: selectedRow.role as HouseholdMembership["role"],
+      status: selectedRow.status as HouseholdMembership["status"],
+      permissions: (selectedRow.permissions ?? {}) as Record<string, boolean>,
       household,
     },
     household,
+    households,
+    subscription,
+    isFounder,
+    userSettings,
   };
 }

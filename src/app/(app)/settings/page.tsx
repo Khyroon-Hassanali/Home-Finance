@@ -11,7 +11,7 @@ export default async function SettingsPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [hhRes, membersRes, invRes] = await Promise.all([
+  const [hhRes, membersRes, invRes, userSettingsRes] = await Promise.all([
     supabase
       .from("households")
       .select("id, name, base_currency, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time")
@@ -27,6 +27,11 @@ export default async function SettingsPage() {
       .select("id, email, role, token, expires_at, accepted_at")
       .eq("household_id", hid)
       .order("created_at", { ascending: false }),
+    supabase
+      .from("user_settings")
+      .select("theme, color_scheme, ui_radius, ui_density")
+      .eq("user_id", ctx.user.id)
+      .maybeSingle(),
   ]);
 
   const members = (membersRes.data ?? []).map((m) => {
@@ -66,6 +71,12 @@ export default async function SettingsPage() {
         expires_at: i.expires_at as string,
         accepted_at: (i.accepted_at as string | null) ?? null,
       }))}
+      initialAppearance={{
+        theme: (userSettingsRes.data?.theme as string | undefined) ?? "system",
+        color_scheme: (userSettingsRes.data?.color_scheme as string | undefined) ?? "emerald",
+        ui_radius: (userSettingsRes.data?.ui_radius as string | undefined) ?? "default",
+        ui_density: (userSettingsRes.data?.ui_density as string | undefined) ?? "comfortable",
+      }}
     />
   );
 }

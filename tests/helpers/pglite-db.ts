@@ -10,6 +10,9 @@ const MIGRATION_FILES = [
   "0005_rpc_enhancements.sql",
   "0006_supabase_hardening_and_storage.sql",
   "0007_revoke_public_rpc_and_rls_initplan.sql",
+  "0008_saas_subscriptions_and_themes.sql",
+  "0009_founder_unlimited_plan.sql",
+  "0010_founder_billing_ops.sql",
 ];
 
 export interface TestDb {

@@ -1,17 +1,19 @@
 "use client";
 
-import { useState } from "react";
+import { Suspense, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { AlertCircle, CheckCircle2, Loader2, UserPlus } from "lucide-react";
+import { AlertCircle, CheckCircle2, Loader2, Sparkles, UserPlus } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Badge } from "@/components/ui/badge";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { OAuthButtons } from "@/components/auth/oauth-buttons";
 import { createClient, isSupabaseConfigured } from "@/lib/supabase/client";
 
 const registerSchema = z.object({
@@ -22,14 +24,23 @@ const registerSchema = z.object({
 
 type RegisterValues = z.infer<typeof registerSchema>;
 
-export default function RegisterPage() {
+const PLAN_LABELS: Record<string, string> = {
+  personal: "Solo Budget",
+  household: "Household Pro",
+  family_plus: "Family & Diaspora Plus",
+};
+
+function RegisterForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const prefillEmail = searchParams.get("email") ?? "";
+  const selectedPlan = searchParams.get("plan");
   const [serverError, setServerError] = useState<string | null>(null);
   const [verifyMessage, setVerifyMessage] = useState<string | null>(null);
 
   const form = useForm<RegisterValues>({
     resolver: zodResolver(registerSchema),
-    defaultValues: { fullName: "", email: "", password: "" },
+    defaultValues: { fullName: "", email: prefillEmail, password: "" },
   });
 
   async function onSubmit(values: RegisterValues) {
@@ -46,7 +57,7 @@ export default function RegisterPage() {
       password: values.password,
       options: {
         data: { full_name: values.fullName },
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding`,
+        emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding?welcome=trial`,
       },
     });
 
@@ -61,25 +72,38 @@ export default function RegisterPage() {
         full_name: values.fullName,
         email: values.email,
       });
-      router.push("/onboarding");
+      router.push("/onboarding?welcome=trial");
       router.refresh();
     } else {
-      setVerifyMessage("Account created! Check your email to verify your address before signing in.");
+      setVerifyMessage("Account created! Check your email to verify your address and activate your 14-day free trial.");
     }
   }
 
   return (
     <Card className="shadow-md">
       <CardHeader className="space-y-2">
-        <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
-          <UserPlus className="h-5 w-5" />
+        <div className="flex items-center justify-between gap-2">
+          <div className="flex h-10 w-10 items-center justify-center rounded-xl bg-accent text-accent-foreground">
+            <UserPlus className="h-5 w-5" />
+          </div>
+          {selectedPlan && PLAN_LABELS[selectedPlan] ? (
+            <Badge variant="secondary">Selected: {PLAN_LABELS[selectedPlan]}</Badge>
+          ) : null}
         </div>
         <CardTitle className="text-xl">Create your account</CardTitle>
         <CardDescription>
-          Register to create a private household workspace or join an existing household.
+          Launch a private, isolated household workspace with a full 14-day free trial.
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <Alert className="border-primary/25 bg-accent/50 text-foreground">
+          <Sparkles className="h-4 w-4 text-primary" />
+          <AlertTitle className="text-sm font-semibold">14-Day Free Trial — No Credit Card Required</AlertTitle>
+          <AlertDescription className="text-xs text-muted-foreground">
+            Try envelopes, cash custody missions, dual-approval savings, and multi-currency reports free for 14 days.
+          </AlertDescription>
+        </Alert>
+
         {serverError ? (
           <Alert variant="destructive">
             <AlertCircle className="h-4 w-4" />
@@ -93,6 +117,21 @@ export default function RegisterPage() {
             <AlertDescription>{verifyMessage}</AlertDescription>
           </Alert>
         ) : null}
+
+        <OAuthButtons
+          mode="register"
+          nextPath="/onboarding?welcome=trial"
+          onError={(msg) => setServerError(msg)}
+        />
+
+        <div className="relative py-1">
+          <div className="absolute inset-0 flex items-center">
+            <span className="w-full border-t border-border" />
+          </div>
+          <div className="relative flex justify-center text-xs uppercase">
+            <span className="bg-card px-2 text-muted-foreground">or register with email</span>
+          </div>
+        </div>
 
         <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
           <div className="space-y-1.5">
@@ -121,9 +160,15 @@ export default function RegisterPage() {
 
           <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
             {form.formState.isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-            Create account
+            Create account &amp; start trial
           </Button>
         </form>
+
+        <p className="text-center text-xs text-muted-foreground">
+          By creating an account, you agree to our{" "}
+          <Link href="/terms" className="underline hover:text-foreground">Terms</Link> and{" "}
+          <Link href="/privacy" className="underline hover:text-foreground">Privacy Policy</Link>.
+        </p>
 
         <p className="text-center text-sm text-muted-foreground">
           Already have an account?{" "}
@@ -133,5 +178,21 @@ export default function RegisterPage() {
         </p>
       </CardContent>
     </Card>
+  );
+}
+
+export default function RegisterPage() {
+  return (
+    <Suspense
+      fallback={
+        <Card className="shadow-md">
+          <CardContent className="p-8 text-center text-sm text-muted-foreground">
+            Loading registration...
+          </CardContent>
+        </Card>
+      }
+    >
+      <RegisterForm />
+    </Suspense>
   );
 }

@@ -24,11 +24,23 @@ export default async function AuthenticatedAppLayout({
   return (
     <AppShell
       householdName={ctx.household.name}
+      activeHouseholdId={ctx.household.id}
+      households={ctx.households}
       baseCurrency={ctx.household.base_currency}
       userName={ctx.user.fullName}
       userEmail={ctx.user.email}
       userRole={ctx.membership.role}
       unreadNotifications={count ?? 0}
+      subscription={{
+        planName: ctx.subscription.plan.name,
+        effectiveStatus: ctx.subscription.effectiveStatus,
+        trialDaysLeft: ctx.subscription.trialDaysLeft,
+        isReadOnly: ctx.subscription.isReadOnly,
+        isUnlimited:
+          ctx.subscription.plan.code === "founder_unlimited" ||
+          ctx.subscription.plan.max_members >= 999999,
+      }}
+      userSettings={ctx.userSettings}
     >
       {children}
     </AppShell>

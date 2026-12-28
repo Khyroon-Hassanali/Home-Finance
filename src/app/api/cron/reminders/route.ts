@@ -133,6 +133,49 @@ export async function GET(request: NextRequest) {
       }
     }
 
+    // 5. 14-day Trial Countdown & Expiry Reminders (excludes founder_unlimited)
+    const { data: trialSub } = await supabase
+      .from("household_subscriptions")
+      .select("plan_code, status, trial_ends_at")
+      .eq("household_id", hh.id)
+      .eq("status", "trialing")
+      .neq("plan_code", "founder_unlimited")
+      .maybeSingle();
+
+    if (trialSub?.trial_ends_at) {
+      const daysLeft = Math.ceil(
+        (new Date(String(trialSub.trial_ends_at)).getTime() - Date.now()) / (1000 * 60 * 60 * 24)
+      );
+      if (daysLeft === 7 || daysLeft === 3 || daysLeft === 1 || daysLeft === 0) {
+        const { data: owners } = await supabase
+          .from("household_members")
+          .select("user_id")
+          .eq("household_id", hh.id)
+          .eq("status", "active")
+          .eq("role", "owner");
+
+        const title =
+          daysLeft === 0
+            ? "Your 14-day free trial ends today"
+            : `Your free trial ends in ${daysLeft} ${daysLeft === 1 ? "day" : "days"}`;
+        const body =
+          daysLeft === 0
+            ? `Upgrade ${hh.name} in Billing to keep full access and member invitations active. Your financial history stays safe.`
+            : `Choose a monthly or annual plan in Billing before your trial expires to avoid any interruption for ${hh.name}.`;
+
+        for (const o of owners ?? []) {
+          toInsert.push({
+            household_id: hh.id as string,
+            user_id: o.user_id as string,
+            category: "subscription",
+            title,
+            body,
+            action_url: "/billing",
+          });
+        }
+      }
+    }
+
     if (toInsert.length > 0) {
       await supabase.from("notifications").insert(toInsert);
       createdCount += toInsert.length;

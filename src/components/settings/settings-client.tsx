@@ -6,16 +6,27 @@ import { useTheme } from "next-themes";
 import { startRegistration } from "@simplewebauthn/browser";
 import { toast } from "sonner";
 import {
+  Check,
   Copy,
   Fingerprint,
   Home,
   Loader2,
+  Monitor,
+  Moon,
   Palette,
   Plus,
   Shield,
+  Sun,
   Trash2,
   Users,
 } from "lucide-react";
+import { Progress } from "@/components/ui/progress";
+import { useThemeCustomization } from "@/components/layout/theme-provider";
+import {
+  COLOR_SCHEMES,
+  UI_DENSITIES,
+  UI_RADII,
+} from "@/lib/theme/palettes";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -69,6 +80,12 @@ interface SettingsClientProps {
   canManageMembers: boolean;
   members: SettingsMember[];
   invitations: InvitationItem[];
+  initialAppearance?: {
+    theme: string;
+    color_scheme: string;
+    ui_radius: string;
+    ui_density: string;
+  };
 }
 
 export function SettingsClient({
@@ -78,10 +95,31 @@ export function SettingsClient({
   canManageMembers,
   members,
   invitations,
+  initialAppearance,
 }: SettingsClientProps) {
   const router = useRouter();
-  const { theme, setTheme } = useTheme();
+  const { theme, setTheme, resolvedTheme } = useTheme();
+  const {
+    colorScheme,
+    uiRadius,
+    uiDensity,
+    setColorScheme,
+    setUiRadius,
+    setUiDensity,
+    hydrateFromServer,
+    persistThemeMode,
+  } = useThemeCustomization();
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    if (initialAppearance) {
+      hydrateFromServer({
+        colorScheme: initialAppearance.color_scheme,
+        uiRadius: initialAppearance.ui_radius,
+        uiDensity: initialAppearance.ui_density,
+      });
+    }
+  }, [initialAppearance, hydrateFromServer]);
 
   // Household form
   const [hhName, setHhName] = useState(household.name);
@@ -533,23 +571,204 @@ export function SettingsClient({
           </Card>
         </TabsContent>
 
-        <TabsContent value="appearance">
+        <TabsContent value="appearance" className="space-y-6">
           <Card>
             <CardHeader>
-              <CardTitle>Appearance</CardTitle>
-              <CardDescription>Choose your preferred display theme.</CardDescription>
+              <CardTitle>Appearance &amp; Theme Customizer</CardTitle>
+              <CardDescription>
+                Personalize your display mode, accent color scheme, corner style, and layout density.
+                Preferences sync automatically across devices.
+              </CardDescription>
             </CardHeader>
-            <CardContent className="flex flex-wrap gap-3">
-              {(["light", "dark", "system"] as const).map((t) => (
-                <Button
-                  key={t}
-                  variant={theme === t ? "default" : "outline"}
-                  onClick={() => setTheme(t)}
-                  className="capitalize"
-                >
-                  {t} mode
-                </Button>
-              ))}
+            <CardContent className="space-y-8">
+              {/* Display Mode */}
+              <div className="space-y-3">
+                <Label className="text-sm font-semibold">Display Mode</Label>
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 max-w-xl">
+                  {(
+                    [
+                      { id: "light", label: "Light", desc: "Clean daytime canvas", icon: Sun },
+                      { id: "dark", label: "Dark", desc: "Low-glare night mode", icon: Moon },
+                      { id: "system", label: "System", desc: "Follow device setting", icon: Monitor },
+                    ] as const
+                  ).map(({ id, label, desc, icon: Icon }) => {
+                    const active = theme === id;
+                    return (
+                      <button
+                        key={id}
+                        type="button"
+                        onClick={() => {
+                          setTheme(id);
+                          void persistThemeMode(id);
+                          toast.success(`Switched to ${label} mode`);
+                        }}
+                        className={`flex items-start gap-3 rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
+                          active
+                            ? "border-primary bg-accent/60 ring-1 ring-primary"
+                            : "border-border hover:bg-secondary/60"
+                        }`}
+                      >
+                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-background border border-border">
+                          <Icon className="h-4 w-4 text-primary" />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between">
+                            <p className="text-sm font-semibold">{label}</p>
+                            {active ? <Check className="h-4 w-4 text-primary" /> : null}
+                          </div>
+                          <p className="text-xs text-muted-foreground">{desc}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Color Schemes */}
+              <div className="space-y-3">
+                <Label className="text-sm font-semibold">Color Scheme</Label>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                  {COLOR_SCHEMES.map((scheme) => {
+                    const active = colorScheme === scheme.id;
+                    const primaryHex =
+                      resolvedTheme === "dark" ? scheme.darkSwatch : scheme.lightSwatch;
+                    return (
+                      <button
+                        key={scheme.id}
+                        type="button"
+                        onClick={() => {
+                          setColorScheme(scheme.id);
+                          toast.success(`Color scheme set to ${scheme.name}`);
+                        }}
+                        className={`group flex flex-col gap-2 rounded-xl border p-3.5 text-left transition-all cursor-pointer ${
+                          active
+                            ? "border-primary bg-accent/50 ring-1 ring-primary"
+                            : "border-border hover:bg-secondary/50"
+                        }`}
+                      >
+                        <div className="flex items-center justify-between w-full">
+                          <div className="flex items-center gap-1.5">
+                            <span
+                              className="h-5 w-5 rounded-full border border-black/10 shadow-xs"
+                              style={{ backgroundColor: scheme.lightSwatch }}
+                            />
+                            <span
+                              className="h-5 w-5 rounded-full border border-black/10 shadow-xs -ml-2"
+                              style={{ backgroundColor: scheme.darkSwatch }}
+                            />
+                            <span
+                              className="h-5 w-5 rounded-full border border-black/10 shadow-xs -ml-2"
+                              style={{ backgroundColor: scheme.accentSwatch }}
+                            />
+                          </div>
+                          {active ? (
+                            <span
+                              className="flex h-5 w-5 items-center justify-center rounded-full text-white"
+                              style={{ backgroundColor: primaryHex }}
+                            >
+                              <Check className="h-3 w-3" />
+                            </span>
+                          ) : null}
+                        </div>
+                        <div>
+                          <p className="text-sm font-semibold">{scheme.name}</p>
+                          <p className="text-[11px] text-muted-foreground">{scheme.description}</p>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Corner Style & Density */}
+              <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
+                <div className="space-y-3">
+                  <Label className="text-sm font-semibold">Corner Style</Label>
+                  <div className="grid grid-cols-3 gap-2.5">
+                    {UI_RADII.map((r) => {
+                      const active = uiRadius === r.id;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => {
+                            setUiRadius(r.id);
+                            toast.success(`Corners set to ${r.label}`);
+                          }}
+                          className={`flex flex-col items-center gap-2 rounded-xl border p-3 text-center transition-all cursor-pointer ${
+                            active
+                              ? "border-primary bg-accent/50 ring-1 ring-primary"
+                              : "border-border hover:bg-secondary/50"
+                          }`}
+                        >
+                          <div
+                            className={`h-8 w-12 border-2 border-primary bg-accent/70 ${r.preview}`}
+                          />
+                          <p className="text-xs font-semibold">{r.label}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+
+                <div className="space-y-3">
+                  <Label className="text-sm font-semibold">Layout Density</Label>
+                  <div className="grid grid-cols-2 gap-2.5">
+                    {UI_DENSITIES.map((d) => {
+                      const active = uiDensity === d.id;
+                      return (
+                        <button
+                          key={d.id}
+                          type="button"
+                          onClick={() => {
+                            setUiDensity(d.id);
+                            toast.success(`Layout set to ${d.label}`);
+                          }}
+                          className={`flex flex-col items-start gap-1 rounded-xl border p-3 text-left transition-all cursor-pointer ${
+                            active
+                              ? "border-primary bg-accent/50 ring-1 ring-primary"
+                              : "border-border hover:bg-secondary/50"
+                          }`}
+                        >
+                          <div className="flex items-center justify-between w-full">
+                            <p className="text-xs font-semibold">{d.label}</p>
+                            {active ? <Check className="h-3.5 w-3.5 text-primary" /> : null}
+                          </div>
+                          <p className="text-[11px] text-muted-foreground">{d.description}</p>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              </div>
+
+              {/* Live Preview */}
+              <div className="space-y-2.5">
+                <Label className="text-sm font-semibold">Live Preview</Label>
+                <div className="rounded-xl border border-border bg-background p-4 sm:p-5 space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div>
+                      <p className="text-base font-bold">Groceries Envelope</p>
+                      <p className="text-xs text-muted-foreground">Monthly Spending · Essential</p>
+                    </div>
+                    <Badge className="bg-accent text-accent-foreground border border-primary/20">
+                      On Track
+                    </Badge>
+                  </div>
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between text-xs tabular-nums">
+                      <span className="text-muted-foreground">Spent: 68% of monthly target</span>
+                      <span className="font-semibold">TSh 136,000 / 200,000</span>
+                    </div>
+                    <Progress value={68} />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" size="sm">Record Expense</Button>
+                    <Button type="button" size="sm" variant="secondary">Transfer Funds</Button>
+                    <Button type="button" size="sm" variant="outline">View Ledger</Button>
+                  </div>
+                </div>
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

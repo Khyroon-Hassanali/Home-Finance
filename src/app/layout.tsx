@@ -3,6 +3,8 @@ import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/layout/theme-provider";
 import "./globals.css";
 
+const THEME_INIT_SCRIPT = `(function(){try{var d=document.documentElement;var s=localStorage.getItem('hl_color_scheme');var r=localStorage.getItem('hl_ui_radius');var den=localStorage.getItem('hl_ui_density');if(s)d.dataset.colorScheme=s;if(r)d.dataset.radius=r;if(den)d.dataset.density=den;}catch(e){}})();`;
+
 export const metadata: Metadata = {
   title: {
     default: "HearthLedger — Household Finance",
@@ -33,7 +35,10 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="en" suppressHydrationWarning>
+    <html lang="en" data-color-scheme="emerald" data-radius="default" data-density="comfortable" suppressHydrationWarning>
+      <head>
+        <script dangerouslySetInnerHTML={{ __html: THEME_INIT_SCRIPT }} />
+      </head>
       <body className="min-h-screen font-sans antialiased">
         <ThemeProvider
           attribute="class"

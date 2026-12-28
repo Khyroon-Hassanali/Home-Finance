@@ -1,16 +1,16 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { Suspense, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { AlertCircle, Home, Loader2, TicketCheck } from "lucide-react";
+import { AlertCircle, Home, Loader2, Sparkles, TicketCheck } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { createClient } from "@/lib/supabase/client";
@@ -26,8 +26,10 @@ const schema = z.object({
 
 type Values = z.infer<typeof schema>;
 
-export default function OnboardingPage() {
+function OnboardingForm() {
   const router = useRouter();
+  const searchParams = useSearchParams();
+  const welcomeTrial = searchParams.get("welcome") === "trial";
   const [error, setError] = useState<string | null>(null);
   const [inviteToken, setInviteToken] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
@@ -47,12 +49,17 @@ export default function OnboardingPage() {
     try {
       const supabase = createClient();
       const engine = new FinancialEngine(supabase);
-      await engine.createHousehold({
+      const householdId = await engine.createHousehold({
         name: values.name,
         baseCurrency: values.baseCurrency,
         budgetStartDay: values.budgetStartDay,
         expectedSalaryDay: values.expectedSalaryDay,
       });
+      await fetch("/api/household/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ householdId }),
+      }).catch(() => undefined);
       router.push("/dashboard");
       router.refresh();
     } catch (err) {
@@ -89,6 +96,16 @@ export default function OnboardingPage() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        <Alert className="border-primary/25 bg-accent/50 text-foreground">
+          <Sparkles className="h-4 w-4 text-primary" />
+          <AlertTitle className="text-sm font-semibold">
+            {welcomeTrial ? "Welcome! Your 14-Day Free Trial is Ready" : "14-Day Household Pro Trial Included"}
+          </AlertTitle>
+          <AlertDescription className="text-xs text-muted-foreground">
+            Creating a household immediately unlocks all Pro features free for 14 days — no credit card required.
+          </AlertDescription>
+        </Alert>
+
         {error ? (
           <Alert variant="destructive">
             <AlertCircle className="h-4 w-4" />
@@ -156,7 +173,7 @@ export default function OnboardingPage() {
 
               <Button type="submit" className="w-full" disabled={form.formState.isSubmitting}>
                 {form.formState.isSubmitting ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                Create household
+                Create household &amp; start 14-day trial
               </Button>
             </form>
           </TabsContent>
@@ -182,5 +199,21 @@ export default function OnboardingPage() {
         </Tabs>
       </CardContent>
     </Card>
+  );
+}
+
+export default function OnboardingPage() {
+  return (
+    <Suspense
+      fallback={
+        <Card className="shadow-md">
+          <CardContent className="p-8 text-center text-sm text-muted-foreground">
+            Loading onboarding...
+          </CardContent>
+        </Card>
+      }
+    >
+      <OnboardingForm />
+    </Suspense>
   );
 }
