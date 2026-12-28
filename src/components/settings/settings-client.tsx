@@ -13,11 +13,15 @@ import {
   EyeOff,
   Fingerprint,
   Home,
+  Link2,
   Loader2,
+  Mail,
+  MessageCircle,
   Monitor,
   Moon,
   Palette,
-  Plus,
+  RefreshCw,
+  Send,
   Shield,
   Sun,
   Trash2,
@@ -169,6 +173,8 @@ interface SettingsClientProps {
   };
   canManageHousehold: boolean;
   canManageMembers: boolean;
+  inviteEmailProvider?: "resend" | "supabase_admin" | null;
+  appUrl?: string;
   members: SettingsMember[];
   invitations: InvitationItem[];
   initialAppearance?: {
@@ -220,6 +226,8 @@ export function SettingsClient({
   userProfile,
   canManageHousehold,
   canManageMembers,
+  inviteEmailProvider = null,
+  appUrl = "",
   members,
   invitations,
   initialAppearance,
@@ -301,6 +309,13 @@ export function SettingsClient({
   // Invite form
   const [invEmail, setInvEmail] = useState("");
   const [invRole, setInvRole] = useState<HouseholdRole>("member");
+  const [resendingId, setResendingId] = useState<string | null>(null);
+
+  function getInviteUrl(token: string) {
+    const base =
+      appUrl || (typeof window !== "undefined" ? window.location.origin : "");
+    return `${base.replace(/\/+$/, "")}/invite/${token}`;
+  }
 
   // Security (PIN + WebAuthn)
   const [pinEnabled, setPinEnabled] = useState(false);
@@ -441,20 +456,72 @@ export function SettingsClient({
     e.preventDefault();
     setBusy(true);
     try {
-      const { error } = await createClient().from("household_invitations").insert({
-        household_id: household.id,
-        email: invEmail.trim().toLowerCase(),
-        role: invRole,
-        invited_by: currentUserId,
+      const res = await fetch("/api/invitations", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          householdId: household.id,
+          email: invEmail.trim().toLowerCase(),
+          role: invRole,
+        }),
       });
-      if (error) throw new Error(error.message);
-      toast.success("Invitation generated");
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        invitation?: { email: string };
+        emailSent?: boolean;
+        emailError?: string | null;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "Failed to create invitation");
+      }
+      if (data.emailSent) {
+        toast.success(`Invitation email sent to ${data.invitation?.email ?? invEmail.trim()}`);
+      } else {
+        toast.warning(
+          data.emailError || "Invitation link created — copy or share it below."
+        );
+      }
       setInvEmail("");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create invitation");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function resendInvite(invitationId: string, email: string) {
+    setResendingId(invitationId);
+    try {
+      const res = await fetch("/api/invitations/resend", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          householdId: household.id,
+          invitationId,
+        }),
+      });
+      const data = (await res.json()) as {
+        ok?: boolean;
+        error?: string;
+        emailSent?: boolean;
+        emailError?: string | null;
+      };
+      if (!res.ok || !data.ok) {
+        throw new Error(data.error ?? "Failed to resend invitation");
+      }
+      if (data.emailSent) {
+        toast.success(`Invitation email resent to ${email}`);
+      } else {
+        toast.warning(
+          data.emailError || "Email provider not configured — use Copy Link or WhatsApp below."
+        );
+      }
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to resend invitation");
+    } finally {
+      setResendingId(null);
     }
   }
 
@@ -920,10 +987,26 @@ export function SettingsClient({
               <CardHeader>
                 <CardTitle>Invitations</CardTitle>
                 <CardDescription>
-                  Share an invite code for another person to join on the onboarding screen.
+                  Invite a partner or family member by email. They can accept via the email link,
+                  a shared one-click invite link, or automatically after signing up with their
+                  invited email.
                 </CardDescription>
               </CardHeader>
               <CardContent className="space-y-4">
+                {!inviteEmailProvider ? (
+                  <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 text-xs text-foreground">
+                    <p className="font-medium">Automatic email sending is not configured yet</p>
+                    <p className="mt-0.5 text-muted-foreground">
+                      Add <code className="font-mono">RESEND_API_KEY</code> (recommended) in Vercel
+                      Environment Variables to send invite emails automatically. Right now you can
+                      share the one-click invite link using <strong>Copy Link</strong>,{" "}
+                      <strong>WhatsApp</strong>, or <strong>Email App</strong> — or your invitee can
+                      simply sign up with their invited email and click <strong>Accept &amp; Join</strong>{" "}
+                      on onboarding.
+                    </p>
+                  </div>
+                ) : null}
+
                 <form
                   onSubmit={createInvite}
                   className="flex flex-col gap-3 sm:flex-row sm:items-end"
@@ -952,8 +1035,12 @@ export function SettingsClient({
                     </Select>
                   </div>
                   <Button type="submit" disabled={busy}>
-                    <Plus className="h-4 w-4" />
-                    Generate Invite
+                    {busy ? (
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                    ) : (
+                      <Send className="h-4 w-4" />
+                    )}
+                    Send Invite
                   </Button>
                 </form>
 
@@ -964,50 +1051,116 @@ export function SettingsClient({
                         <TableRow>
                           <TableHead>Email</TableHead>
                           <TableHead>Role</TableHead>
-                          <TableHead>Invite Code</TableHead>
+                          <TableHead>Status / Link</TableHead>
                           <TableHead>Expires</TableHead>
-                          <TableHead className="text-right">Action</TableHead>
+                          <TableHead className="text-right">Actions</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
-                        {invitations.map((inv) => (
-                          <TableRow key={inv.id}>
-                            <TableCell>{inv.email}</TableCell>
-                            <TableCell>
-                              <Badge variant="secondary">{inv.role}</Badge>
-                            </TableCell>
-                            <TableCell className="font-mono text-xs">
-                              {inv.accepted_at ? (
-                                <Badge variant="success">Accepted</Badge>
-                              ) : (
-                                <button
-                                  type="button"
-                                  className="inline-flex items-center gap-1 hover:text-primary cursor-pointer"
-                                  onClick={() => {
-                                    navigator.clipboard.writeText(inv.token);
-                                    toast.success("Invite code copied");
-                                  }}
-                                >
-                                  {inv.token.slice(0, 12)}… <Copy className="h-3 w-3" />
-                                </button>
-                              )}
-                            </TableCell>
-                            <TableCell className="text-xs text-muted-foreground">
-                              {formatShortDate(inv.expires_at)}
-                            </TableCell>
-                            <TableCell className="text-right">
-                              {!inv.accepted_at ? (
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  onClick={() => deleteInvite(inv.id)}
-                                >
-                                  <Trash2 className="h-4 w-4 text-destructive" />
-                                </Button>
-                              ) : null}
-                            </TableCell>
-                          </TableRow>
-                        ))}
+                        {invitations.map((inv) => {
+                          const url = getInviteUrl(inv.token);
+                          const shareText = `You're invited to join ${household.name} on Vellum as a ${inv.role}. Accept here: ${url}`;
+                          const mailtoHref = `mailto:${encodeURIComponent(inv.email)}?subject=${encodeURIComponent(
+                            `Join ${household.name} on Vellum`
+                          )}&body=${encodeURIComponent(shareText)}`;
+                          const waHref = `https://wa.me/?text=${encodeURIComponent(shareText)}`;
+                          return (
+                            <TableRow key={inv.id}>
+                              <TableCell>{inv.email}</TableCell>
+                              <TableCell>
+                                <Badge variant="secondary">{inv.role}</Badge>
+                              </TableCell>
+                              <TableCell>
+                                {inv.accepted_at ? (
+                                  <Badge variant="success">Accepted</Badge>
+                                ) : (
+                                  <div className="flex flex-wrap items-center gap-1.5">
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-7 px-2 text-xs"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(url);
+                                        toast.success("Invite link copied");
+                                      }}
+                                    >
+                                      <Link2 className="h-3 w-3" />
+                                      Copy Link
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-7 px-2 text-xs"
+                                      asChild
+                                    >
+                                      <a href={waHref} target="_blank" rel="noopener noreferrer">
+                                        <MessageCircle className="h-3 w-3" />
+                                        WhatsApp
+                                      </a>
+                                    </Button>
+                                    <Button
+                                      type="button"
+                                      variant="outline"
+                                      size="sm"
+                                      className="h-7 px-2 text-xs"
+                                      asChild
+                                    >
+                                      <a href={mailtoHref}>
+                                        <Mail className="h-3 w-3" />
+                                        Email App
+                                      </a>
+                                    </Button>
+                                    <button
+                                      type="button"
+                                      title="Copy raw invite code"
+                                      className="inline-flex items-center gap-1 font-mono text-[11px] text-muted-foreground hover:text-primary cursor-pointer px-1"
+                                      onClick={() => {
+                                        navigator.clipboard.writeText(inv.token);
+                                        toast.success("Invite code copied");
+                                      }}
+                                    >
+                                      {inv.token.slice(0, 8)}… <Copy className="h-3 w-3" />
+                                    </button>
+                                  </div>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-xs text-muted-foreground">
+                                {formatShortDate(inv.expires_at)}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {!inv.accepted_at ? (
+                                  <div className="inline-flex items-center gap-1">
+                                    <Button
+                                      type="button"
+                                      variant="ghost"
+                                      size="sm"
+                                      className="h-8 px-2 text-xs"
+                                      disabled={resendingId === inv.id}
+                                      onClick={() => resendInvite(inv.id, inv.email)}
+                                    >
+                                      {resendingId === inv.id ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <RefreshCw className="h-3.5 w-3.5" />
+                                      )}
+                                      Resend
+                                    </Button>
+                                    <Button
+                                      variant="ghost"
+                                      size="icon"
+                                      title="Revoke invitation"
+                                      onClick={() => deleteInvite(inv.id)}
+                                    >
+                                      <Trash2 className="h-4 w-4 text-destructive" />
+                                    </Button>
+                                  </div>
+                                ) : null}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })}
                       </TableBody>
                     </Table>
                   </div>

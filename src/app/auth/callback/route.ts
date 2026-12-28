@@ -57,7 +57,7 @@ export async function GET(request: Request) {
           .limit(1)
           .maybeSingle();
 
-        if (!membership?.household_id) {
+        if (!membership?.household_id && !safeNext.startsWith("/invite/")) {
           return NextResponse.redirect(`${origin}/onboarding?welcome=trial`);
         }
       }

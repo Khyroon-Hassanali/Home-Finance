@@ -5,6 +5,7 @@ import { canPerform, type HouseholdRole } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { DEFAULT_PLANS, normalizePlanRow, type SubscriptionPlan } from "@/lib/saas/plans";
+import { isInviteEmailConfigured } from "@/lib/email/invitations";
 import { SettingsClient } from "@/components/settings/settings-client";
 
 export default async function SettingsPage() {
@@ -169,6 +170,8 @@ export default async function SettingsPage() {
         }}
         canManageHousehold={canManageHousehold}
         canManageMembers={canPerform(ctx.membership, "manage_members")}
+        inviteEmailProvider={isInviteEmailConfigured().provider}
+        appUrl={(process.env.NEXT_PUBLIC_APP_URL ?? "").replace(/\/+$/, "")}
         members={members}
         invitations={(invRes.data ?? []).map((i) => ({
           id: i.id as string,

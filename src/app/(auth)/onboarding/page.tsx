@@ -1,11 +1,13 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { AlertCircle, Home, Loader2, Sparkles, TicketCheck } from "lucide-react";
+import { ROLE_LABELS, type HouseholdRole } from "@/lib/auth/permissions";
+import { formatShortDate } from "@/lib/utils";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -37,6 +39,16 @@ const schema = z.object({
 
 type Values = z.infer<typeof schema>;
 
+interface PendingInvitation {
+  id: string;
+  household_id: string;
+  household_name: string;
+  role: HouseholdRole;
+  token: string;
+  expires_at: string;
+  created_at: string;
+}
+
 function OnboardingForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
@@ -44,9 +56,25 @@ function OnboardingForm() {
   const [error, setError] = useState<string | null>(null);
   const [inviteToken, setInviteToken] = useState("");
   const [inviteBusy, setInviteBusy] = useState(false);
+  const [pendingInvites, setPendingInvites] = useState<PendingInvitation[]>([]);
+  const [acceptingId, setAcceptingId] = useState<string | null>(null);
   const [modules, setModules] = useState<HouseholdModules>({ ...DEFAULT_HOUSEHOLD_MODULES });
   const [countryCode, setCountryCode] = useState("TZ");
   const [requireBankCharges, setRequireBankCharges] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const supabase = createClient();
+    supabase
+      .rpc("rpc_list_my_pending_invitations")
+      .then(({ data, error: rpcError }) => {
+        if (!active || rpcError || !Array.isArray(data)) return;
+        setPendingInvites(data as PendingInvitation[]);
+      });
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const form = useForm<Values>({
     resolver: zodResolver(schema),
@@ -100,13 +128,39 @@ function OnboardingForm() {
     try {
       const supabase = createClient();
       const engine = new FinancialEngine(supabase);
-      await engine.acceptInvitation(inviteToken);
+      const householdId = await engine.acceptInvitation(inviteToken);
+      await fetch("/api/household/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ householdId }),
+      }).catch(() => undefined);
       router.push("/dashboard");
       router.refresh();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to accept invitation.");
     } finally {
       setInviteBusy(false);
+    }
+  }
+
+  async function handleAcceptPending(inv: PendingInvitation) {
+    setError(null);
+    setAcceptingId(inv.id);
+    try {
+      const supabase = createClient();
+      const engine = new FinancialEngine(supabase);
+      const householdId = await engine.acceptInvitation(inv.token);
+      await fetch("/api/household/switch", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ householdId }),
+      }).catch(() => undefined);
+      router.push("/dashboard");
+      router.refresh();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to accept invitation.");
+    } finally {
+      setAcceptingId(null);
     }
   }
 
@@ -122,6 +176,52 @@ function OnboardingForm() {
         </CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">
+        {pendingInvites.length > 0 ? (
+          <div className="space-y-2.5 rounded-xl border border-primary/40 bg-accent/50 p-4">
+            <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <TicketCheck className="h-4 w-4 text-primary" />
+              Pending household invitation{pendingInvites.length > 1 ? "s" : ""} found
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Your email was invited to join the workspace below. Accept to jump right in — no new
+              subscription needed.
+            </p>
+            <div className="space-y-2 pt-1">
+              {pendingInvites.map((inv) => (
+                <div
+                  key={inv.id}
+                  className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between rounded-lg border border-border bg-card p-3"
+                >
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <p className="text-sm font-semibold">{inv.household_name}</p>
+                      <Badge variant="secondary" className="text-[10px]">
+                        {ROLE_LABELS[inv.role] ?? inv.role}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Expires {formatShortDate(inv.expires_at)}
+                    </p>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={acceptingId !== null}
+                    onClick={() => handleAcceptPending(inv)}
+                  >
+                    {acceptingId === inv.id ? (
+                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                    ) : (
+                      <TicketCheck className="h-3.5 w-3.5" />
+                    )}
+                    Accept &amp; Join
+                  </Button>
+                </div>
+              ))}
+            </div>
+          </div>
+        ) : null}
+
         <Alert className="border-primary/25 bg-accent/50 text-foreground">
           <Sparkles className="h-4 w-4 text-primary" />
           <AlertTitle className="text-sm font-semibold">

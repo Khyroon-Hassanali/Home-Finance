@@ -35,6 +35,10 @@ function RegisterForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const prefillEmail = searchParams.get("email") ?? "";
+  const inviteToken = searchParams.get("invite");
+  const postAuthNext = inviteToken
+    ? `/invite/${encodeURIComponent(inviteToken)}`
+    : "/onboarding?welcome=trial";
   const selectedPlan = searchParams.get("plan");
   const customUsers = searchParams.get("users");
   const customAccounts = searchParams.get("accounts");
@@ -65,7 +69,7 @@ function RegisterForm() {
       password: values.password,
       options: {
         data: { full_name: values.fullName },
-        emailRedirectTo: `${window.location.origin}/auth/callback?next=/onboarding?welcome=trial`,
+        emailRedirectTo: `${window.location.origin}/auth/callback?next=${encodeURIComponent(postAuthNext)}`,
       },
     });
 
@@ -80,11 +84,13 @@ function RegisterForm() {
         full_name: values.fullName,
         email: values.email,
       });
-      router.push("/onboarding?welcome=trial");
+      router.push(postAuthNext);
       router.refresh();
     } else {
       setVerifyMessage(
-        "Account created! Check your email to verify your address and activate your 14-day free trial."
+        inviteToken
+          ? "Account created! Check your email to verify your address and accept your household invitation."
+          : "Account created! Check your email to verify your address and activate your 14-day free trial."
       );
     }
   }
@@ -112,10 +118,14 @@ function RegisterForm() {
         <Alert className="border-primary/25 bg-accent/50 text-foreground">
           <Sparkles className="h-4 w-4 text-primary" />
           <AlertTitle className="text-sm font-semibold">
-            14-Day Free Trial — No Credit Card Required
+            {inviteToken
+              ? "You're joining an invited household"
+              : "14-Day Free Trial — No Credit Card Required"}
           </AlertTitle>
           <AlertDescription className="text-xs text-muted-foreground">
-            Choose cash envelopes, category budgets, or both during setup and try all features free for 14 days.
+            {inviteToken
+              ? "Create your account using the email address that was invited, and you'll go straight to accepting your invitation."
+              : "Choose cash envelopes, category budgets, or both during setup and try all features free for 14 days."}
           </AlertDescription>
         </Alert>
 
@@ -175,7 +185,7 @@ function RegisterForm() {
 
         <OAuthButtons
           mode="register"
-          nextPath="/onboarding?welcome=trial"
+          nextPath={postAuthNext}
           onError={(msg) => setServerError(msg)}
         />
 
@@ -187,7 +197,10 @@ function RegisterForm() {
 
         <p className="text-center text-sm text-muted-foreground">
           Already have an account?{" "}
-          <Link href="/login" className="font-medium text-primary hover:underline">
+          <Link
+            href={inviteToken ? `/login?next=${encodeURIComponent(postAuthNext)}` : "/login"}
+            className="font-medium text-primary hover:underline"
+          >
             Sign in
           </Link>
         </p>

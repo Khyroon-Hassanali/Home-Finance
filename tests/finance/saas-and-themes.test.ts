@@ -1225,5 +1225,50 @@ describe("Commercial SaaS, 14-day Trial, Plan Limits & Theme Customization", () 
     expect(checkRateLimit(rlKey, { limit: 2, windowMs: 60_000 }).allowed).toBe(true);
     expect(checkRateLimit(rlKey, { limit: 2, windowMs: 60_000 }).allowed).toBe(true);
     expect(checkRateLimit(rlKey, { limit: 2, windowMs: 60_000 }).allowed).toBe(false);
+
+    // 0017 invitation preview (masked email_hint + match check) and pending list
+    const INVITEE = "10000000-0000-4000-8000-0000000000e1";
+    await db.seedUser(INVITEE, "Specific Invitee", "specific-invitee@example.com");
+
+    const previewInvitee = await db.queryAsUser<{
+      preview: {
+        valid: boolean;
+        status: string;
+        email_hint: string;
+        invited_email_matches: boolean | null;
+        role: string;
+      };
+    }>(INVITEE, `SELECT public.rpc_preview_invitation($1) AS preview`, [invBound.rows[0]!.token]);
+    expect(previewInvitee.rows[0]?.preview.valid).toBe(true);
+    expect(previewInvitee.rows[0]?.preview.status).toBe("pending");
+    expect(previewInvitee.rows[0]?.preview.email_hint).toBe("s***e@example.com");
+    expect(previewInvitee.rows[0]?.preview.invited_email_matches).toBe(true);
+    expect(previewInvitee.rows[0]?.preview.role).toBe("member");
+
+    const previewStranger = await db.queryAsUser<{
+      preview: { valid: boolean; invited_email_matches: boolean | null };
+    }>(STRANGER, `SELECT public.rpc_preview_invitation($1) AS preview`, [invBound.rows[0]!.token]);
+    expect(previewStranger.rows[0]?.preview.valid).toBe(true);
+    expect(previewStranger.rows[0]?.preview.invited_email_matches).toBe(false);
+
+    const previewInvalid = await db.queryAsUser<{
+      preview: { valid: boolean; status: string };
+    }>(INVITEE, `SELECT public.rpc_preview_invitation('nonexistent-token') AS preview`);
+    expect(previewInvalid.rows[0]?.preview.valid).toBe(false);
+    expect(previewInvalid.rows[0]?.preview.status).toBe("invalid");
+
+    const listInvitee = await db.queryAsUser<{ token: string; household_id: string }>(
+      INVITEE,
+      `SELECT token, household_id FROM public.rpc_list_my_pending_invitations()`
+    );
+    expect(listInvitee.rows).toHaveLength(1);
+    expect(listInvitee.rows[0]?.token).toBe(invBound.rows[0]!.token);
+    expect(listInvitee.rows[0]?.household_id).toBe(hh);
+
+    const listStranger = await db.queryAsUser<{ token: string }>(
+      STRANGER,
+      `SELECT token FROM public.rpc_list_my_pending_invitations()`
+    );
+    expect(listStranger.rows).toHaveLength(0);
   });
 });

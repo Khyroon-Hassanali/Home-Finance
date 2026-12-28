@@ -6,6 +6,7 @@ const PUBLIC_PATHS = [
   "/register",
   "/reset-password",
   "/auth/callback",
+  "/invite",
   "/features",
   "/pricing",
   "/terms",
