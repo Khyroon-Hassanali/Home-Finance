@@ -2,6 +2,10 @@ import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
+import {
+  formatLedgerAccountName,
+  getHouseholdMemberNames,
+} from "@/lib/household/members";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { TimelineClient } from "@/components/timeline/timeline-client";
@@ -14,16 +18,18 @@ export default async function TimelinePage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [txRes, accRes, auditRes, membersRes, ratesRes] = await Promise.all([
+  const [txRes, accRes, auditRes, memberNames, ratesRes] = await Promise.all([
     supabase
       .from("ledger_transactions")
-      .select("id, tx_type, status, currency, amount, exchange_rate, source_ledger_account_id, destination_ledger_account_id, initiated_by, description, occurred_at")
+      .select(
+        "id, tx_type, status, currency, amount, exchange_rate, source_ledger_account_id, destination_ledger_account_id, initiated_by, description, occurred_at"
+      )
       .eq("household_id", hid)
       .order("occurred_at", { ascending: false })
       .limit(200),
     supabase
       .from("ledger_accounts")
-      .select("id, name")
+      .select("id, name, kind")
       .eq("household_id", hid),
     supabase
       .from("audit_logs")
@@ -31,10 +37,7 @@ export default async function TimelinePage() {
       .eq("household_id", hid)
       .order("created_at", { ascending: false })
       .limit(150),
-    supabase
-      .from("household_members")
-      .select("user_id, profiles(full_name, email)")
-      .eq("household_id", hid),
+    getHouseholdMemberNames(supabase, hid, ctx.user),
     supabase
       .from("exchange_rates")
       .select("base_currency, quote_currency, rate, effective_at")
@@ -45,14 +48,44 @@ export default async function TimelinePage() {
   const liveFx = await getLiveFxRates(ctx.household.base_currency, ratesRes.data ?? []);
 
   const accNameMap = new Map(
-    (accRes.data ?? []).map((a) => [a.id as string, a.name as string])
+    (accRes.data ?? []).map((a) => [
+      a.id as string,
+      formatLedgerAccountName(a.name as string, a.kind as string) ?? (a.name as string),
+    ])
   );
-  const memberNames: Record<string, string> = {};
-  for (const m of membersRes.data ?? []) {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
-    memberNames[m.user_id as string] = p?.full_name ?? p?.email ?? "Member";
+
+  // Resolve real destination envelope names for multi-envelope allocations
+  const rawTxs = txRes.data ?? [];
+  const multiDestIds = rawTxs
+    .filter((t) => t.tx_type === "envelope_allocation" && !t.destination_ledger_account_id)
+    .map((t) => t.id as string);
+
+  const allocDestLabels = new Map<string, string>();
+  if (multiDestIds.length > 0) {
+    const { data: allocEntries } = await supabase
+      .from("ledger_entries")
+      .select("transaction_id, ledger_account_id")
+      .eq("household_id", hid)
+      .eq("direction", "debit")
+      .in("transaction_id", multiDestIds);
+
+    const namesByTx = new Map<string, string[]>();
+    for (const e of allocEntries ?? []) {
+      const txId = String(e.transaction_id);
+      const label = accNameMap.get(String(e.ledger_account_id)) ?? "Envelope";
+      const cleanLabel = label.replace(/\s+Envelope$/i, "");
+      const arr = namesByTx.get(txId) ?? [];
+      if (!arr.includes(cleanLabel)) arr.push(cleanLabel);
+      namesByTx.set(txId, arr);
+    }
+
+    for (const [txId, names] of namesByTx.entries()) {
+      if (names.length <= 2) {
+        allocDestLabels.set(txId, names.join(", "));
+      } else {
+        allocDestLabels.set(txId, `${names.slice(0, 2).join(", ")} + ${names.length - 2} more`);
+      }
+    }
   }
 
   return (
@@ -62,15 +95,19 @@ export default async function TimelinePage() {
       liveRatesToBase={liveFx.ratesToBase}
       canReverse={canPerform(ctx.membership, "reverse_transaction")}
       memberNames={memberNames}
-      transactions={(txRes.data ?? []).map((t) => ({
+      transactions={rawTxs.map((t) => ({
         id: t.id as string,
         tx_type: t.tx_type as string,
         status: t.status as string,
         currency: t.currency as string,
         amount: String(t.amount),
         exchange_rate: t.exchange_rate ? String(t.exchange_rate) : null,
-        source_name: t.source_ledger_account_id ? (accNameMap.get(t.source_ledger_account_id as string) ?? null) : null,
-        destination_name: t.destination_ledger_account_id ? (accNameMap.get(t.destination_ledger_account_id as string) ?? null) : null,
+        source_name: t.source_ledger_account_id
+          ? (accNameMap.get(t.source_ledger_account_id as string) ?? null)
+          : null,
+        destination_name: t.destination_ledger_account_id
+          ? (accNameMap.get(t.destination_ledger_account_id as string) ?? null)
+          : (allocDestLabels.get(t.id as string) ?? null),
         initiated_by: t.initiated_by as string,
         description: t.description as string,
         occurred_at: t.occurred_at as string,

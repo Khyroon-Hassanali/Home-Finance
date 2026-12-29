@@ -8,13 +8,16 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
+import { getHouseholdMemberNames } from "@/lib/household/members";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { formatMoney } from "@/lib/finance/money";
 import { calculateScheduledFunding } from "@/lib/finance/calculators";
 import {
   EnvelopeDetailActions,
+  EnvelopeRevertTxButton,
   ScheduledCyclesManager,
 } from "@/components/envelopes/envelope-detail-actions";
+import { EnvelopeIcon } from "@/components/envelopes/envelope-icons";
 import type { EnvelopePriority, PaymentInterval } from "@/lib/finance/types";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 
@@ -46,7 +49,7 @@ export default async function EnvelopeDetailPage({
     ? String(rel[0]?.cached_balance ?? "0")
     : String(rel?.cached_balance ?? "0");
 
-  const [schedRes, cyclesRes, missionsRes, entriesRes, membersRes] = await Promise.all([
+  const [schedRes, cyclesRes, missionsRes, entriesRes, memberNames, periodRes] = await Promise.all([
     supabase
       .from("envelope_funding_schedules")
       .select("*")
@@ -64,23 +67,22 @@ export default async function EnvelopeDetailPage({
       .order("created_at", { ascending: false }),
     supabase
       .from("ledger_entries")
-      .select("id, direction, amount, currency, created_at, ledger_transactions(description, tx_type, occurred_at, initiated_by, fee_amount)")
+      .select(
+        "id, transaction_id, direction, amount, currency, created_at, ledger_transactions(id, description, tx_type, status, occurred_at, initiated_by, fee_amount)"
+      )
       .eq("ledger_account_id", env.ledger_account_id)
       .order("created_at", { ascending: false })
       .limit(50),
+    getHouseholdMemberNames(supabase, ctx.household.id, ctx.user),
     supabase
-      .from("household_members")
-      .select("user_id, profiles(full_name, email)")
-      .eq("household_id", ctx.household.id),
+      .from("budget_periods")
+      .select("id")
+      .eq("household_id", ctx.household.id)
+      .eq("status", "active")
+      .order("start_date", { ascending: false })
+      .limit(1)
+      .maybeSingle(),
   ]);
-
-  const memberNames: Record<string, string> = {};
-  for (const m of membersRes.data ?? []) {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
-    memberNames[String(m.user_id)] = p?.full_name || p?.email?.split("@")[0] || "Member";
-  }
 
   const inCustody = (missionsRes.data ?? []).reduce((sum, m) => {
     const rem =
@@ -104,6 +106,10 @@ export default async function EnvelopeDetailPage({
       })
     : null;
 
+  const canManage = canPerform(ctx.membership, "manage_envelopes");
+  const canAllocate = canPerform(ctx.membership, "allocate_budget");
+  const canReverse = canPerform(ctx.membership, "reverse_transaction") || canAllocate;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -113,6 +119,12 @@ export default async function EnvelopeDetailPage({
               <ArrowLeft className="h-4 w-4" />
             </Link>
           </Button>
+          <div
+            className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-white shadow-xs"
+            style={{ backgroundColor: String(env.color ?? "#0f766e") }}
+          >
+            <EnvelopeIcon name={String(env.icon ?? "wallet")} className="h-5 w-5" />
+          </div>
           <div>
             <h1 className="text-2xl font-bold tracking-tight">{env.name as string}</h1>
             <p className="text-sm text-muted-foreground capitalize">
@@ -122,7 +134,11 @@ export default async function EnvelopeDetailPage({
         </div>
         <EnvelopeDetailActions
           householdId={ctx.household.id}
-          canManage={canPerform(ctx.membership, "manage_envelopes")}
+          currency={String(env.currency)}
+          availableBalance={available}
+          activePeriodId={(periodRes.data?.id as string | null) ?? null}
+          canManage={canManage}
+          canAllocateBudget={canAllocate}
           envelope={{
             id: String(env.id),
             name: String(env.name),
@@ -215,7 +231,7 @@ export default async function EnvelopeDetailPage({
 
             <ScheduledCyclesManager
               householdId={ctx.household.id}
-              canManage={canPerform(ctx.membership, "manage_envelopes")}
+              canManage={canManage}
               cycles={(cyclesRes.data ?? []).map((c) => ({
                 id: String(c.id),
                 due_date: String(c.due_date),
@@ -234,21 +250,22 @@ export default async function EnvelopeDetailPage({
           <CardTitle>Recent Envelope Transactions</CardTitle>
           <CardDescription>Immutable double-entry movements touching this envelope</CardDescription>
         </CardHeader>
-        <CardContent>
+        <CardContent className="overflow-x-auto">
           <Table>
             <TableHeader>
               <TableRow>
                 <TableHead>Date</TableHead>
                 <TableHead>Activity</TableHead>
-                <TableHead>Who Paid</TableHead>
+                <TableHead>By</TableHead>
                 <TableHead>Direction</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
+                {canReverse ? <TableHead className="text-right">Action</TableHead> : null}
               </TableRow>
             </TableHeader>
             <TableBody>
               {(entriesRes.data ?? []).length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={5} className="text-center text-muted-foreground py-6">
+                  <TableCell colSpan={canReverse ? 6 : 5} className="text-center text-muted-foreground py-6">
                     No ledger entries yet for this envelope.
                   </TableCell>
                 </TableRow>
@@ -259,12 +276,20 @@ export default async function EnvelopeDetailPage({
                       ? entry.ledger_transactions[0]
                       : entry.ledger_transactions
                   ) as {
+                    id?: string;
                     description?: string;
                     tx_type?: string;
+                    status?: string;
                     occurred_at?: string;
                     initiated_by?: string;
                     fee_amount?: string | number;
                   } | null;
+                  const parentTxId = tx?.id ?? (entry.transaction_id as string | null) ?? null;
+                  const isRevertible =
+                    Boolean(parentTxId) &&
+                    tx?.status === "completed" &&
+                    (tx?.tx_type === "envelope_allocation" || tx?.tx_type === "opening_balance");
+
                   return (
                     <TableRow key={entry.id as string}>
                       <TableCell className="text-muted-foreground whitespace-nowrap">
@@ -274,6 +299,7 @@ export default async function EnvelopeDetailPage({
                         <p className="font-medium">{tx?.description ?? "Entry"}</p>
                         <p className="text-xs text-muted-foreground capitalize">
                           {(tx?.tx_type ?? "").replace(/_/g, " ")}
+                          {tx?.status === "reversed" ? " · Reversed" : ""}
                           {Number(tx?.fee_amount ?? 0) > 0
                             ? ` · Bank fee: ${formatMoney(tx?.fee_amount, entry.currency as string)}`
                             : ""}
@@ -290,6 +316,19 @@ export default async function EnvelopeDetailPage({
                       <TableCell className="text-right font-semibold tabular-nums">
                         {formatMoney(String(entry.amount), entry.currency as string)}
                       </TableCell>
+                      {canReverse ? (
+                        <TableCell className="text-right">
+                          {isRevertible && parentTxId ? (
+                            <EnvelopeRevertTxButton
+                              householdId={ctx.household.id}
+                              transactionId={parentTxId}
+                              txType={String(tx?.tx_type)}
+                              description={tx?.description ?? "Transaction"}
+                              amountLabel={formatMoney(String(entry.amount), entry.currency as string)}
+                            />
+                          ) : null}
+                        </TableCell>
+                      ) : null}
                     </TableRow>
                   );
                 })

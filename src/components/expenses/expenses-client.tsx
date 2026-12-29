@@ -48,15 +48,18 @@ import { FinancialEngine } from "@/lib/finance/engine";
 import { CURRENCIES, formatBaseEquivalent, formatMoney } from "@/lib/finance/money";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
 import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
+import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
 import { formatDateTime } from "@/lib/utils";
 
 export interface ExpenseListItem {
   id: string;
   envelope_id: string | null;
   envelope_name: string | null;
+  source_account_name?: string | null;
   mission_id: string | null;
   merchant_name: string | null;
   category: string | null;
+  icon?: string | null;
   amount: string;
   fee_amount?: string;
   purchased_by?: string;
@@ -145,6 +148,8 @@ export function ExpensesClient({
   const [merchantName, setMerchantName] = useState("");
   const [category, setCategory] = useState("");
   const [paymentMethod, setPaymentMethod] = useState("cash");
+  const [expIcon, setExpIcon] = useState("receipt");
+  const [showIconPicker, setShowIconPicker] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
   const [pendingQueue, setPendingQueue] = useState<PendingExpenseDraft[]>([]);
   const [syncing, setSyncing] = useState(false);
@@ -198,7 +203,10 @@ export function ExpensesClient({
     }
   }
 
-  const selectedEnv = envelopes.find((e) => e.id === envelopeId);
+  const selectedEnv =
+    envelopeId && envelopeId !== "__none__"
+      ? envelopes.find((e) => e.id === envelopeId)
+      : undefined;
   const selectedMission = openMissions.find((m) => m.id === missionId);
   const selectedAccount = accounts.find((a) => a.ledger_account_id === sourceAccountId);
 
@@ -222,14 +230,16 @@ export function ExpensesClient({
     sourceMode === "mission" &&
     selectedMission &&
     envelopeId &&
+    envelopeId !== "__none__" &&
     envelopeId !== selectedMission.source_envelope_id;
 
   const filteredExpenses = useMemo(() => {
     return expenses.filter((e) => {
-      if (filterEnv !== "all" && e.envelope_id !== filterEnv) return false;
+      if (filterEnv === "__none__" && e.envelope_id !== null) return false;
+      if (filterEnv !== "all" && filterEnv !== "__none__" && e.envelope_id !== filterEnv) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        const hay = `${e.description} ${e.merchant_name ?? ""} ${e.envelope_name ?? ""}`.toLowerCase();
+        const hay = `${e.description} ${e.merchant_name ?? ""} ${e.envelope_name ?? ""} ${e.source_account_name ?? ""}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
@@ -240,11 +250,16 @@ export function ExpensesClient({
     e.preventDefault();
     setBusy(true);
     try {
+      const normalizedEnvelopeId =
+        sourceMode === "foreign" || !envelopeId || envelopeId === "__none__"
+          ? null
+          : envelopeId;
+
       if (typeof navigator !== "undefined" && !navigator.onLine) {
         await queuePendingExpense({
           idempotencyKey: generateIdempotencyKey("offexp"),
           householdId,
-          envelopeId: envelopeId || null,
+          envelopeId: normalizedEnvelopeId,
           amount: Number(amount),
           currency: effectiveCurrency,
           description,
@@ -299,7 +314,7 @@ export function ExpensesClient({
       const engine = new FinancialEngine(supabase);
       const expenseId = await engine.recordExpense({
         householdId,
-        envelopeId: sourceMode === "foreign" ? null : envelopeId || null,
+        envelopeId: normalizedEnvelopeId,
         amount: Number(amount),
         currency: effectiveCurrency,
         description,
@@ -318,6 +333,10 @@ export function ExpensesClient({
               : Number(feeAmount)
             : 0,
       });
+
+      if (expIcon && expIcon !== "receipt") {
+        await supabase.from("expenses").update({ icon: expIcon }).eq("id", expenseId);
+      }
 
       if (receiptPath && uploadedMeta) {
         await supabase.from("attachments").insert({
@@ -436,11 +455,21 @@ export function ExpensesClient({
                   <Label>Funding Source</Label>
                   <Select
                     value={sourceMode}
-                    onValueChange={(v) => setSourceMode(v as "envelope" | "mission" | "account" | "foreign")}
+                    onValueChange={(v) => {
+                      const next = v as "envelope" | "mission" | "account" | "foreign";
+                      setSourceMode(next);
+                      if (next === "account") {
+                        setEnvelopeId("__none__");
+                      } else if (next === "envelope" && (!envelopeId || envelopeId === "__none__")) {
+                        setEnvelopeId(envelopes[0]?.id ?? "");
+                      }
+                    }}
                   >
                     <SelectTrigger><SelectValue /></SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="envelope">Direct from Envelope</SelectItem>
+                      <SelectItem value="envelope" disabled={envelopes.length === 0}>
+                        Direct from Envelope
+                      </SelectItem>
                       <SelectItem value="mission" disabled={openMissions.length === 0}>
                         From Active Spending Mission ({openMissions.length})
                       </SelectItem>
@@ -507,11 +536,23 @@ export function ExpensesClient({
 
                 {sourceMode !== "foreign" ? (
                   <div className="space-y-1.5">
-                    <Label>Expense Envelope (Category)</Label>
+                    <Label>
+                      {sourceMode === "account"
+                        ? "Envelope Tag (Optional)"
+                        : "Expense Envelope (Category)"}
+                    </Label>
                     <Select value={envelopeId} onValueChange={setEnvelopeId}>
                       <SelectTrigger><SelectValue placeholder="Choose envelope" /></SelectTrigger>
                       <SelectContent>
-                        {envelopes.map((e) => (
+                        {sourceMode === "account" ? (
+                          <SelectItem value="__none__">
+                            No Envelope (Direct Account Expense)
+                          </SelectItem>
+                        ) : null}
+                        {(sourceMode === "account" && selectedAccount
+                          ? envelopes.filter((e) => e.currency === selectedAccount.currency)
+                          : envelopes
+                        ).map((e) => (
                           <SelectItem key={e.id} value={e.id}>
                             {e.name} ({formatMoney(e.balance, e.currency)})
                           </SelectItem>
@@ -601,6 +642,27 @@ export function ExpensesClient({
                 </div>
 
                 <div className="space-y-1.5">
+                  <div className="flex items-center justify-between">
+                    <Label className="flex items-center gap-1.5">
+                      <EnvelopeIcon name={expIcon} className="h-3.5 w-3.5 text-primary" />
+                      Icon (optional)
+                    </Label>
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      className="h-6 px-2 text-xs"
+                      onClick={() => setShowIconPicker((v) => !v)}
+                    >
+                      {showIconPicker ? "Hide icons" : "Choose icon"}
+                    </Button>
+                  </div>
+                  {showIconPicker ? (
+                    <IconPicker value={expIcon} onChange={setExpIcon} defaultCategory="food" />
+                  ) : null}
+                </div>
+
+                <div className="space-y-1.5">
                   <Label>Receipt attachment (optional)</Label>
                   <Input
                     type="file"
@@ -653,6 +715,7 @@ export function ExpensesClient({
           </SelectTrigger>
           <SelectContent>
             <SelectItem value="all">All envelopes</SelectItem>
+            <SelectItem value="__none__">No Envelope (Direct Account)</SelectItem>
             {envelopes.map((e) => (
               <SelectItem key={e.id} value={e.id}>{e.name}</SelectItem>
             ))}
@@ -673,7 +736,7 @@ export function ExpensesClient({
                 <TableHead>Date</TableHead>
                 <TableHead>Description</TableHead>
                 <TableHead>Paid By</TableHead>
-                <TableHead>Envelope</TableHead>
+                <TableHead>Source / Envelope</TableHead>
                 <TableHead>Flags</TableHead>
                 <TableHead className="text-right">Amount</TableHead>
               </TableRow>
@@ -696,15 +759,34 @@ export function ExpensesClient({
                       {formatDateTime(e.occurred_at)}
                     </TableCell>
                     <TableCell>
-                      <p className="font-medium">{e.description}</p>
-                      {e.merchant_name ? (
-                        <p className="text-[11px] text-muted-foreground">{e.merchant_name}</p>
-                      ) : null}
+                      <div className="flex items-center gap-2">
+                        <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-secondary text-muted-foreground">
+                          <EnvelopeIcon name={e.icon || "receipt"} className="h-3.5 w-3.5" />
+                        </span>
+                        <div>
+                          <p className="font-medium">{e.description}</p>
+                          {e.merchant_name ? (
+                            <p className="text-[11px] text-muted-foreground">{e.merchant_name}</p>
+                          ) : null}
+                        </div>
+                      </div>
                     </TableCell>
                     <TableCell className="text-xs text-muted-foreground whitespace-nowrap">
                       {(e.purchased_by && memberNames[e.purchased_by]) || "Member"}
                     </TableCell>
-                    <TableCell>{e.envelope_name ?? "—"}</TableCell>
+                    <TableCell>
+                      {e.envelope_name ? (
+                        e.envelope_name
+                      ) : e.source_account_name ? (
+                        <Badge variant="outline" className="font-normal">
+                          Direct · {e.source_account_name}
+                        </Badge>
+                      ) : (
+                        <Badge variant="outline" className="font-normal">
+                          Direct Account
+                        </Badge>
+                      )}
+                    </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5 flex-wrap">
                         {e.is_wrong_envelope ? <Badge variant="warning">Reimbursed</Badge> : null}

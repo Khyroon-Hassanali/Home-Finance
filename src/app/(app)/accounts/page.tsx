@@ -15,7 +15,7 @@ export default async function AccountsPage() {
     supabase
       .from("financial_accounts")
       .select(
-        "id, ledger_account_id, name, account_type, currency, description, is_cash_pool, is_archived, ledger_accounts(cached_balance)"
+        "id, ledger_account_id, name, account_type, currency, description, icon, is_cash_pool, is_archived, ledger_accounts(cached_balance)"
       )
       .eq("household_id", ctx.household.id)
       .eq("is_archived", false)
@@ -45,6 +45,7 @@ export default async function AccountsPage() {
       currency: row.currency as string,
       balance,
       description: (row.description as string | null) ?? null,
+      icon: (row.icon as string | null) ?? null,
       is_cash_pool: Boolean(row.is_cash_pool),
       is_archived: Boolean(row.is_archived),
     };
@@ -73,6 +74,7 @@ export default async function AccountsPage() {
       liveRatesToBase={liveFx.ratesToBase}
       canManageAccounts={canPerform(ctx.membership, "manage_accounts")}
       canRecordIncome={canPerform(ctx.membership, "record_income")}
+      canRecordExpense={canPerform(ctx.membership, "record_expense")}
       canTransfer={canPerform(ctx.membership, "transfer_funds")}
       accounts={accounts}
       exchangeRates={(ratesRes.data ?? []).map((r) => ({

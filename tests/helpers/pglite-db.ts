@@ -22,6 +22,7 @@ const MIGRATION_FILES = [
   "0017_invitation_preview_and_pending_list.sql",
   "0018_billing_invoices_and_grace_period.sql",
   "0019_comprehensive_workspace_upgrade.sql",
+  "0020_allocations_icons_opening_and_names.sql",
 ];
 
 export interface TestDb {

@@ -1,4 +1,5 @@
 import type { SupabaseClient } from "@supabase/supabase-js";
+import { getHouseholdMemberNames } from "@/lib/household/members";
 import { convertAmount, isCryptoCurrency, type ExchangeRateRecord } from "@/lib/finance/money";
 import { calculateScheduledFunding } from "@/lib/finance/calculators";
 import type { PaymentInterval } from "@/lib/finance/types";
@@ -112,10 +113,69 @@ export async function generateHouseholdReport(
     const schedByEnv = new Map((schedRes.data ?? []).map((s) => [s.envelope_id as string, s]));
 
     if (reportKey === "underfunded_envelopes") {
+      const { data: activePeriod } = await supabase
+        .from("budget_periods")
+        .select("id, start_date")
+        .eq("household_id", householdId)
+        .eq("status", "active")
+        .order("start_date", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      const allocByEnvLedger = new Map<string, number>();
+      if (activePeriod) {
+        const { data: allocTxs } = await supabase
+          .from("ledger_transactions")
+          .select("id, tx_type, metadata, occurred_at")
+          .eq("household_id", householdId)
+          .eq("status", "completed")
+          .in("tx_type", ["envelope_allocation", "envelope_transfer"]);
+
+        const periodTxIds = (allocTxs ?? [])
+          .filter((t) => {
+            const meta = (t.metadata ?? {}) as Record<string, unknown>;
+            if (t.tx_type === "envelope_transfer" && meta.revert_allocation !== true) return false;
+            if (meta.budget_period_id) return meta.budget_period_id === activePeriod.id;
+            return String(t.occurred_at).slice(0, 10) >= String(activePeriod.start_date);
+          })
+          .map((t) => String(t.id));
+
+        if (periodTxIds.length > 0) {
+          const txTypeById = new Map((allocTxs ?? []).map((t) => [String(t.id), String(t.tx_type)]));
+          const { data: entries } = await supabase
+            .from("ledger_entries")
+            .select("transaction_id, ledger_account_id, direction, amount")
+            .eq("household_id", householdId)
+            .in("transaction_id", periodTxIds);
+          for (const entry of entries ?? []) {
+            const txType = txTypeById.get(String(entry.transaction_id));
+            const lid = String(entry.ledger_account_id);
+            const amt = Number(entry.amount);
+            if (txType === "envelope_allocation" && entry.direction === "debit") {
+              allocByEnvLedger.set(lid, (allocByEnvLedger.get(lid) ?? 0) + amt);
+            } else if (txType === "envelope_transfer" && entry.direction === "credit") {
+              allocByEnvLedger.set(lid, Math.max(0, (allocByEnvLedger.get(lid) ?? 0) - amt));
+            }
+          }
+        }
+      }
+
+      const envLedgerMap = new Map<string, string>();
+      const { data: envLedgers } = await supabase
+        .from("envelopes")
+        .select("id, ledger_account_id")
+        .eq("household_id", householdId);
+      for (const el of envLedgers ?? []) {
+        envLedgerMap.set(String(el.id), String(el.ledger_account_id));
+      }
+
       const rows: Array<Array<string | number>> = [];
       for (const e of envRes.data ?? []) {
         const bal = extractBal(e.ledger_accounts);
         const target = Number(e.monthly_target);
+        const lid = envLedgerMap.get(String(e.id));
+        const allocated = lid ? (allocByEnvLedger.get(lid) ?? 0) : 0;
+        const funded = Math.max(bal, allocated);
         const s = schedByEnv.get(e.id as string);
         if (s) {
           const calc = calculateScheduledFunding({
@@ -131,8 +191,8 @@ export async function generateHouseholdReport(
           if (calc.fundingShortfall.greaterThan(0)) {
             rows.push([e.name as string, e.priority as string, e.currency as string, bal, calc.expectedByToday.toNumber(), calc.fundingShortfall.toNumber(), "Scheduled"]);
           }
-        } else if (bal < target) {
-          rows.push([e.name as string, e.priority as string, e.currency as string, bal, target, target - bal, "Monthly Target"]);
+        } else if (funded < target) {
+          rows.push([e.name as string, e.priority as string, e.currency as string, bal, target, target - funded, "Monthly Target"]);
         }
       }
       return {
@@ -201,20 +261,15 @@ export async function generateHouseholdReport(
   }
 
   if (reportKey === "spending_by_category" || reportKey === "spending_by_merchant" || reportKey === "member_spending") {
-    const [expRes, envRes, membersRes] = await Promise.all([
+    const [expRes, envRes, memberMap] = await Promise.all([
       applyDateFilter(
         supabase.from("expenses").select("amount, currency, category, envelope_id, merchant_name, purchased_by").eq("household_id", householdId),
         "occurred_at"
       ),
       supabase.from("envelopes").select("id, name").eq("household_id", householdId),
-      supabase.from("household_members").select("user_id, profiles(full_name, email)").eq("household_id", householdId),
+      getHouseholdMemberNames(supabase, householdId),
     ]);
     const envMap = new Map((envRes.data ?? []).map((e) => [e.id as string, e.name as string]));
-    const memberMap = new Map<string, string>();
-    for (const m of membersRes.data ?? []) {
-      const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as { full_name?: string; email?: string } | null;
-      memberMap.set(m.user_id as string, p?.full_name ?? p?.email ?? "Member");
-    }
 
     const groups = new Map<string, { label: string; currency: string; count: number; total: number }>();
     for (const e of expRes.data ?? []) {
@@ -222,8 +277,8 @@ export async function generateHouseholdReport(
         reportKey === "spending_by_merchant"
           ? ((e.merchant_name as string | null) || "Unspecified Merchant")
           : reportKey === "member_spending"
-            ? (memberMap.get(e.purchased_by as string) ?? "Member")
-            : ((e.category as string | null) || envMap.get(e.envelope_id as string) || "Uncategorized");
+            ? (memberMap[e.purchased_by as string] ?? "Member")
+            : ((e.category as string | null) || envMap.get(e.envelope_id as string) || "Direct Account Expense");
       const key = `${label}|${e.currency}`;
       const cur = groups.get(key) ?? { label, currency: e.currency as string, count: 0, total: 0 };
       cur.count += 1;
@@ -303,23 +358,18 @@ export async function generateHouseholdReport(
   }
 
   if (reportKey === "cash_custody") {
-    const [misRes, envRes, memRes] = await Promise.all([
+    const [misRes, envRes, memMap] = await Promise.all([
       supabase.from("spending_missions").select("*").eq("household_id", householdId).order("created_at", { ascending: false }),
       supabase.from("envelopes").select("id, name").eq("household_id", householdId),
-      supabase.from("household_members").select("user_id, profiles(full_name, email)").eq("household_id", householdId),
+      getHouseholdMemberNames(supabase, householdId),
     ]);
     const envMap = new Map((envRes.data ?? []).map((e) => [e.id as string, e.name as string]));
-    const memMap = new Map<string, string>();
-    for (const m of memRes.data ?? []) {
-      const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as { full_name?: string; email?: string } | null;
-      memMap.set(m.user_id as string, p?.full_name ?? p?.email ?? "Member");
-    }
     const rows = (misRes.data ?? []).map((m) => {
       const rem = Number(m.amount_withdrawn) - Number(m.amount_spent) - Number(m.amount_returned) - Number(m.amount_transferred_out);
       return [
         m.purpose as string,
         envMap.get(m.source_envelope_id as string) ?? "Envelope",
-        memMap.get(m.custodian_user_id as string) ?? "Member",
+        memMap[m.custodian_user_id as string] ?? "Member",
         m.currency as string,
         Number(m.amount_withdrawn),
         Number(m.amount_spent),

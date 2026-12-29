@@ -3,6 +3,7 @@ import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getHouseholdMemberNames } from "@/lib/household/members";
 import { getLiveFxRates, liveRatesToRecords } from "@/lib/finance/live-fx";
 import { getLiveMarketPrices } from "@/lib/finance/market-prices";
 import { convertAmount, isCryptoCurrency } from "@/lib/finance/money";
@@ -25,7 +26,7 @@ export default async function SavingsPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [savingsRes, accountsRes, requestsRes, approvalsRes, membersRes, assetsRes, ratesRes] =
+  const [savingsRes, accountsRes, requestsRes, approvalsRes, memberNames, assetsRes, ratesRes] =
     await Promise.all([
     supabase
       .from("savings_accounts")
@@ -49,10 +50,7 @@ export default async function SavingsPage() {
       .eq("household_id", hid)
       .eq("entity_type", "savings_withdrawal_request")
       .order("decided_at", { ascending: true }),
-    supabase
-      .from("household_members")
-      .select("user_id, profiles(full_name, email)")
-      .eq("household_id", hid),
+    getHouseholdMemberNames(supabase, hid, ctx.user),
     supabase
       .from("household_assets")
       .select("*")
@@ -71,18 +69,11 @@ export default async function SavingsPage() {
     return String((rel as { cached_balance?: string | number })?.cached_balance ?? "0");
   };
 
-  const memberNames: Record<string, string> = {};
-  for (const m of membersRes.data ?? []) {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
-    memberNames[m.user_id as string] = p?.full_name ?? p?.email ?? "Member";
-  }
-
   const savingsAccounts: SavingsAccountItem[] = (savingsRes.data ?? []).map((s) => ({
     id: s.id as string,
     ledger_account_id: s.ledger_account_id as string,
     name: s.name as string,
+    icon: (s.icon as string | null) ?? null,
     savings_type: s.savings_type as SavingsAccountItem["savings_type"],
     currency: s.currency as string,
     target_amount: s.target_amount ? String(s.target_amount) : null,

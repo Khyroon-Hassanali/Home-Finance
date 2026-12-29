@@ -6,6 +6,7 @@ import {
 } from "@/lib/finance/money";
 import {
   calculateScheduledFunding,
+  evaluatePeriodPoolFunding,
   evaluatePeriodRollover,
   evaluatePoolFunding,
 } from "@/lib/finance/calculators";
@@ -114,5 +115,35 @@ describe("Scheduled Funding & Rollover Calculators", () => {
     expect(check.isSufficient).toBe(false);
     expect(check.totalRequired.toNumber()).toBe(70000);
     expect(check.shortfall.toNumber()).toBe(20000);
+  });
+
+  it("subtracts allocated amounts when computing active-period pool shortfall", () => {
+    // Fully allocated envelopes show 0 shortfall even when pool cash is spent down to 0
+    const fullyFunded = evaluatePeriodPoolFunding(
+      25000,
+      [
+        { monthlyTarget: 1000000, allocatedThisPeriod: 1000000 },
+        { monthlyTarget: 200000, allocatedThisPeriod: 200000 },
+      ],
+      "TZS"
+    );
+    expect(fullyFunded.totalTargets.toNumber()).toBe(1200000);
+    expect(fullyFunded.totalAllocatedThisPeriod.toNumber()).toBe(1200000);
+    expect(fullyFunded.remainingToAllocate.toNumber()).toBe(0);
+    expect(fullyFunded.shortfall.toNumber()).toBe(0);
+    expect(fullyFunded.isSufficient).toBe(true);
+
+    // Partially funded envelopes only count the remaining unallocated gap
+    const partiallyFunded = evaluatePeriodPoolFunding(
+      50000,
+      [
+        { monthlyTarget: 100000, allocatedThisPeriod: 100000 },
+        { monthlyTarget: 80000, allocatedThisPeriod: 0 },
+      ],
+      "TZS"
+    );
+    expect(partiallyFunded.remainingToAllocate.toNumber()).toBe(80000);
+    expect(partiallyFunded.shortfall.toNumber()).toBe(30000);
+    expect(partiallyFunded.isSufficient).toBe(false);
   });
 });

@@ -3,6 +3,7 @@ import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getHouseholdMembersList } from "@/lib/household/members";
 import { RequestsClient } from "@/components/requests/requests-client";
 
 export default async function RequestsPage() {
@@ -13,12 +14,8 @@ export default async function RequestsPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [membersRes, envRes, accRes, reqRes] = await Promise.all([
-    supabase
-      .from("household_members")
-      .select("user_id, profiles(full_name, email)")
-      .eq("household_id", hid)
-      .eq("status", "active"),
+  const [members, envRes, accRes, reqRes] = await Promise.all([
+    getHouseholdMembersList(supabase, hid, { activeOnly: true, currentUser: ctx.user }),
     supabase
       .from("envelopes")
       .select("id, name, currency, ledger_account_id")
@@ -40,16 +37,6 @@ export default async function RequestsPage() {
   const envNameById = new Map(
     (envRes.data ?? []).map((e) => [e.id as string, e.name as string])
   );
-
-  const members = (membersRes.data ?? []).map((m) => {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
-    return {
-      user_id: m.user_id as string,
-      full_name: p?.full_name ?? p?.email ?? "Member",
-    };
-  });
 
   return (
     <RequestsClient

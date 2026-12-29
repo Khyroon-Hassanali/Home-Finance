@@ -3,6 +3,7 @@ import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getHouseholdMembersList } from "@/lib/household/members";
 import { CustodyClient } from "@/components/custody/custody-client";
 
 export default async function CustodyPage() {
@@ -14,7 +15,7 @@ export default async function CustodyPage() {
   const hid = ctx.household.id;
 
   const [
-    membersRes,
+    members,
     custodyRes,
     envelopesRes,
     missionsRes,
@@ -23,11 +24,7 @@ export default async function CustodyPage() {
     reconRes,
     discRes,
   ] = await Promise.all([
-    supabase
-      .from("household_members")
-      .select("user_id, profiles(full_name, email)")
-      .eq("household_id", hid)
-      .eq("status", "active"),
+    getHouseholdMembersList(supabase, hid, { activeOnly: true, currentUser: ctx.user }),
     supabase
       .from("ledger_accounts")
       .select("owner_user_id, currency, cached_balance")
@@ -76,17 +73,6 @@ export default async function CustodyPage() {
   const envNameById = new Map(
     (envelopesRes.data ?? []).map((e) => [e.id as string, e.name as string])
   );
-
-  const members = (membersRes.data ?? []).map((m) => {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
-    return {
-      user_id: m.user_id as string,
-      full_name: p?.full_name ?? p?.email ?? "Member",
-      email: p?.email ?? "",
-    };
-  });
 
   return (
     <CustodyClient

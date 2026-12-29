@@ -25,6 +25,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
+import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { CURRENCIES, formatMoney } from "@/lib/finance/money";
@@ -79,6 +80,9 @@ export function QuickEntryDialog({
   const [expAmount, setExpAmount] = useState("");
   const [expDesc, setExpDesc] = useState("");
   const [expMerchant, setExpMerchant] = useState("");
+  const [expCategory, setExpCategory] = useState("");
+  const [expIcon, setExpIcon] = useState("receipt");
+  const [showExpIcons, setShowExpIcons] = useState(false);
   const [expMethod, setExpMethod] = useState("cash");
   const [expFee, setExpFee] = useState("");
 
@@ -162,7 +166,7 @@ export function QuickEntryDialog({
         return;
       }
       const engine = new FinancialEngine(createClient());
-      await engine.recordExpense({
+      const expenseId = await engine.recordExpense({
         householdId,
         envelopeId: expSourceMode === "envelope" ? expEnvelopeId || null : null,
         sourceLedgerAccountId: expSourceMode === "account" ? expAccountLedgerId || null : null,
@@ -170,6 +174,7 @@ export function QuickEntryDialog({
         currency: activeExpCurrency,
         description: expDesc.trim() || "Quick expense",
         merchantName: expMerchant.trim() || null,
+        category: expCategory.trim() || null,
         paymentMethod: expMethod,
         feeAmount:
           expSourceMode === "account"
@@ -180,10 +185,16 @@ export function QuickEntryDialog({
               : Number(expFee)
             : 0,
       });
+      if (expIcon && expIcon !== "receipt") {
+        await createClient().from("expenses").update({ icon: expIcon }).eq("id", expenseId);
+      }
       toast.success("Expense recorded to ledger");
       setExpAmount("");
       setExpDesc("");
       setExpMerchant("");
+      setExpCategory("");
+      setExpIcon("receipt");
+      setShowExpIcons(false);
       setExpFee("");
       onOpenChange(false);
       router.refresh();
@@ -342,6 +353,9 @@ export function QuickEntryDialog({
                           ))}
                         </SelectContent>
                       </Select>
+                      <p className="text-[11px] text-muted-foreground">
+                        Direct from account — no envelope required.
+                      </p>
                     </div>
                   ) : null}
 
@@ -436,14 +450,46 @@ export function QuickEntryDialog({
                     />
                   </div>
 
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label htmlFor="qe-exp-merch">Merchant (optional)</Label>
+                      <Input
+                        id="qe-exp-merch"
+                        placeholder="e.g. Shoppers Supermarket"
+                        value={expMerchant}
+                        onChange={(e) => setExpMerchant(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="qe-exp-cat">Category (optional)</Label>
+                      <Input
+                        id="qe-exp-cat"
+                        placeholder="e.g. Bank fee, Fuel"
+                        value={expCategory}
+                        onChange={(e) => setExpCategory(e.target.value)}
+                      />
+                    </div>
+                  </div>
+
                   <div className="space-y-1.5">
-                    <Label htmlFor="qe-exp-merch">Merchant (optional)</Label>
-                    <Input
-                      id="qe-exp-merch"
-                      placeholder="e.g. Shoppers Supermarket"
-                      value={expMerchant}
-                      onChange={(e) => setExpMerchant(e.target.value)}
-                    />
+                    <div className="flex items-center justify-between">
+                      <Label className="flex items-center gap-1.5 text-xs">
+                        <EnvelopeIcon name={expIcon} className="h-3.5 w-3.5 text-primary" />
+                        Icon (optional)
+                      </Label>
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="sm"
+                        className="h-6 px-2 text-xs"
+                        onClick={() => setShowExpIcons((v) => !v)}
+                      >
+                        {showExpIcons ? "Hide" : "Pick icon"}
+                      </Button>
+                    </div>
+                    {showExpIcons ? (
+                      <IconPicker value={expIcon} onChange={setExpIcon} defaultCategory="food" />
+                    ) : null}
                   </div>
 
                   <DialogFooter className="pt-2">

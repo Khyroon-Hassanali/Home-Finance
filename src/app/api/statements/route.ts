@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { z } from "zod";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getHouseholdMemberNames } from "@/lib/household/members";
 import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
 
@@ -20,6 +21,7 @@ const querySchema = z.object({
 
 export interface StatementTransactionRow {
   id: string;
+  transaction_id?: string | null;
   occurred_at: string;
   description: string;
   tx_type: string;
@@ -86,12 +88,15 @@ export async function GET(request: Request) {
       return NextResponse.json({ error: "Forbidden." }, { status: 403 });
     }
 
-    const [hhRes, membersRes, ratesRes] = await Promise.all([
+    const [hhRes, nameMap, ratesRes] = await Promise.all([
       supabase.from("households").select("base_currency").eq("id", householdId).single(),
-      supabase
-        .from("household_members")
-        .select("user_id, profiles(full_name, email)")
-        .eq("household_id", householdId),
+      getHouseholdMemberNames(supabase, householdId, {
+        id: user.id,
+        fullName:
+          (user.user_metadata?.full_name as string | undefined) ??
+          user.email?.split("@")[0] ??
+          "Member",
+      }),
       supabase
         .from("exchange_rates")
         .select("base_currency, quote_currency, rate, effective_at")
@@ -100,13 +105,6 @@ export async function GET(request: Request) {
     ]);
 
     const baseCurrency = String(hhRes.data?.base_currency ?? "TZS").toUpperCase();
-    const nameMap: Record<string, string> = {};
-    for (const m of membersRes.data ?? []) {
-      const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-        | { full_name?: string; email?: string }
-        | null;
-      nameMap[String(m.user_id)] = p?.full_name || p?.email?.split("@")[0] || "Member";
-    }
     const nameOf = (uid?: string | null) => (uid ? nameMap[uid] ?? "Member" : "System");
 
     const liveFx = await getLiveFxRates(
@@ -135,6 +133,7 @@ export async function GET(request: Request) {
           : row.ledger_transactions) as Record<string, unknown> | null;
         return {
           id: String(row.id),
+          transaction_id: (row.transaction_id as string | null) ?? (tx?.id as string | null) ?? null,
           occurred_at: String(tx?.occurred_at ?? row.created_at),
           description: String(tx?.description ?? "Ledger entry"),
           tx_type: String(tx?.tx_type ?? "entry"),
@@ -163,7 +162,7 @@ export async function GET(request: Request) {
       const { data: entries } = await supabase
         .from("ledger_entries")
         .select(
-          "id, direction, amount, currency, created_at, ledger_transactions(description, tx_type, occurred_at, fee_amount, status, initiated_by, responsible_user_id)"
+          "id, transaction_id, direction, amount, currency, created_at, ledger_transactions(id, description, tx_type, occurred_at, fee_amount, status, initiated_by, responsible_user_id)"
         )
         .eq("ledger_account_id", acc.ledger_account_id)
         .order("created_at", { ascending: false })
@@ -198,7 +197,7 @@ export async function GET(request: Request) {
       const { data: entries } = await supabase
         .from("ledger_entries")
         .select(
-          "id, direction, amount, currency, created_at, ledger_transactions(description, tx_type, occurred_at, fee_amount, status, initiated_by, responsible_user_id)"
+          "id, transaction_id, direction, amount, currency, created_at, ledger_transactions(id, description, tx_type, occurred_at, fee_amount, status, initiated_by, responsible_user_id)"
         )
         .eq("ledger_account_id", env.ledger_account_id)
         .order("created_at", { ascending: false })
@@ -233,7 +232,7 @@ export async function GET(request: Request) {
       const { data: entries } = await supabase
         .from("ledger_entries")
         .select(
-          "id, direction, amount, currency, created_at, ledger_transactions(description, tx_type, occurred_at, fee_amount, status, initiated_by, responsible_user_id)"
+          "id, transaction_id, direction, amount, currency, created_at, ledger_transactions(id, description, tx_type, occurred_at, fee_amount, status, initiated_by, responsible_user_id)"
         )
         .eq("ledger_account_id", sav.ledger_account_id)
         .order("created_at", { ascending: false })

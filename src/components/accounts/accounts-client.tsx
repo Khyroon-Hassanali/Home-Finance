@@ -8,8 +8,8 @@ import {
   Coins,
   Landmark,
   Plus,
+  Receipt,
   TrendingUp,
-  Wallet,
   Loader2,
 } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,6 +53,7 @@ import {
 } from "@/lib/finance/money";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
 import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
+import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
 import { getAvailableAccountTypesForCountry } from "@/lib/finance/countries";
 import type { FinancialAccountType } from "@/lib/finance/types";
 import { formatShortDate } from "@/lib/utils";
@@ -65,6 +66,7 @@ export interface AccountListItem {
   currency: string;
   balance: string;
   description: string | null;
+  icon?: string | null;
   is_cash_pool: boolean;
   is_archived: boolean;
 }
@@ -82,6 +84,7 @@ interface AccountsClientProps {
   liveRatesToBase?: Record<string, number>;
   canManageAccounts: boolean;
   canRecordIncome: boolean;
+  canRecordExpense?: boolean;
   canTransfer: boolean;
   accounts: AccountListItem[];
   exchangeRates: Array<ExchangeRateRecord & { id: string; source: string; effective_at: string }>;
@@ -110,6 +113,7 @@ export function AccountsClient({
   liveRatesToBase = {},
   canManageAccounts,
   canRecordIncome,
+  canRecordExpense = false,
   canTransfer,
   accounts,
   exchangeRates,
@@ -124,6 +128,18 @@ export function AccountsClient({
   const [accCurrency, setAccCurrency] = useState(baseCurrency);
   const [accOpening, setAccOpening] = useState("0");
   const [accDesc, setAccDesc] = useState("");
+  const [accIcon, setAccIcon] = useState("bank");
+
+  // Direct account expense dialog (no envelope required)
+  const [expOpen, setExpOpen] = useState(false);
+  const [expAccLedgerId, setExpAccLedgerId] = useState(accounts[0]?.ledger_account_id ?? "");
+  const [expAmount, setExpAmount] = useState("");
+  const [expFee, setExpFee] = useState(requireBankCharges ? "" : "0");
+  const [expMethod, setExpMethod] = useState("bank_transfer");
+  const [expDesc, setExpDesc] = useState("");
+  const [expMerchant, setExpMerchant] = useState("");
+  const [expCategory, setExpCategory] = useState("");
+  const [expIcon, setExpIcon] = useState("receipt");
 
   // Record income dialog
   const [incOpen, setIncOpen] = useState(false);
@@ -146,6 +162,7 @@ export function AccountsClient({
   const [editName, setEditName] = useState("");
   const [editType, setEditType] = useState<FinancialAccountType>("bank");
   const [editDesc, setEditDesc] = useState("");
+  const [editIcon, setEditIcon] = useState("bank");
   const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
 
   const allowedTypes = getAvailableAccountTypesForCountry(countryCode, {
@@ -169,7 +186,7 @@ export function AccountsClient({
     try {
       const supabase = createClient();
       const engine = new FinancialEngine(supabase);
-      await engine.createFinancialAccount({
+      const newAccountId = await engine.createFinancialAccount({
         householdId,
         name: accName,
         accountType: accType,
@@ -177,11 +194,15 @@ export function AccountsClient({
         openingBalance: Number(accOpening || 0),
         description: accDesc || null,
       });
+      if (accIcon) {
+        await supabase.from("financial_accounts").update({ icon: accIcon }).eq("id", newAccountId);
+      }
       toast.success("Account created");
       setAddOpen(false);
       setAccName("");
       setAccOpening("0");
       setAccDesc("");
+      setAccIcon("bank");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create account");
@@ -251,11 +272,55 @@ export function AccountsClient({
     }
   }
 
+  async function handleDirectExpense(e: React.FormEvent) {
+    e.preventDefault();
+    const acc = accounts.find((a) => a.ledger_account_id === expAccLedgerId);
+    if (!acc) return;
+    if (requireBankCharges && expFee.trim() === "") {
+      toast.error("Enter bank charges (use 0 if no fee applies).");
+      return;
+    }
+    setBusy(true);
+    try {
+      const supabase = createClient();
+      const engine = new FinancialEngine(supabase);
+      const expenseId = await engine.recordExpense({
+        householdId,
+        envelopeId: null,
+        sourceLedgerAccountId: acc.ledger_account_id,
+        amount: Number(expAmount),
+        currency: acc.currency,
+        description: expDesc.trim(),
+        merchantName: expMerchant.trim() || null,
+        category: expCategory.trim() || null,
+        paymentMethod: expMethod,
+        feeAmount: expFee.trim() === "" ? (requireBankCharges ? null : 0) : Number(expFee),
+      });
+      if (expIcon && expIcon !== "receipt") {
+        await supabase.from("expenses").update({ icon: expIcon }).eq("id", expenseId);
+      }
+      toast.success("Direct account expense recorded (no envelope used)");
+      setExpOpen(false);
+      setExpAmount("");
+      setExpFee(requireBankCharges ? "" : "0");
+      setExpDesc("");
+      setExpMerchant("");
+      setExpCategory("");
+      setExpIcon("receipt");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to record direct expense");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   function openEditSelectedAccount() {
     if (!selectedStmtAccount) return;
     setEditName(selectedStmtAccount.name);
     setEditType(selectedStmtAccount.account_type);
     setEditDesc(selectedStmtAccount.description ?? "");
+    setEditIcon(selectedStmtAccount.icon || "bank");
     setEditOpen(true);
   }
 
@@ -270,6 +335,7 @@ export function AccountsClient({
           name: editName.trim(),
           account_type: selectedStmtAccount.is_cash_pool ? "cash_pool" : editType,
           description: editDesc.trim() || null,
+          icon: editIcon || "bank",
           updated_at: new Date().toISOString(),
         })
         .eq("id", selectedStmtAccount.id);
@@ -343,6 +409,97 @@ export function AccountsClient({
         </div>
 
         <div className="flex flex-wrap gap-2">
+          {canRecordExpense && accounts.length > 0 ? (
+            <Dialog open={expOpen} onOpenChange={setExpOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <Receipt className="h-4 w-4" />
+                  Record Expense
+                </Button>
+              </DialogTrigger>
+              <DialogContent className="max-h-[90vh] overflow-y-auto">
+                <DialogHeader>
+                  <DialogTitle>Direct Account Expense</DialogTitle>
+                  <DialogDescription>
+                    Pay directly from a bank, mobile money, or cash account without assigning an envelope.
+                  </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleDirectExpense} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Pay from account</Label>
+                    <Select value={expAccLedgerId} onValueChange={setExpAccLedgerId}>
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.ledger_account_id} value={a.ledger_account_id}>
+                            {a.name} ({formatMoney(a.balance, a.currency)})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Amount</Label>
+                      <Input type="number" step="any" min="0.01" required value={expAmount} onChange={(e) => setExpAmount(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>
+                        Bank Charges
+                        {requireBankCharges ? <span className="text-destructive ml-1">*</span> : null}
+                      </Label>
+                      <Input
+                        type="number"
+                        step="any"
+                        min="0"
+                        required={requireBankCharges}
+                        placeholder={requireBankCharges ? "Required (0 if none)" : "0"}
+                        value={expFee}
+                        onChange={(e) => setExpFee(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="grid grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Payment method</Label>
+                      <Select value={expMethod} onValueChange={setExpMethod}>
+                        <SelectTrigger><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value="bank_transfer">Bank Transfer</SelectItem>
+                          <SelectItem value="card">Debit / Bank Card</SelectItem>
+                          <SelectItem value="mobile_money">Mobile Money</SelectItem>
+                          <SelectItem value="cash">Cash</SelectItem>
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Category (optional)</Label>
+                      <Input placeholder="Bank fees, Travel..." value={expCategory} onChange={(e) => setExpCategory(e.target.value)} />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Description</Label>
+                    <Input required placeholder="e.g. Monthly bank maintenance fee" value={expDesc} onChange={(e) => setExpDesc(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Merchant (optional)</Label>
+                    <Input placeholder="e.g. DTB Bank" value={expMerchant} onChange={(e) => setExpMerchant(e.target.value)} />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Icon</Label>
+                    <IconPicker value={expIcon} onChange={setExpIcon} defaultCategory="finance" />
+                  </div>
+                  <DialogFooter>
+                    <Button type="submit" disabled={busy}>
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Post Direct Expense
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+
           {canRecordIncome && accounts.length > 0 ? (
             <Dialog open={incOpen} onOpenChange={setIncOpen}>
               <DialogTrigger asChild>
@@ -549,6 +706,10 @@ export function AccountsClient({
                     <Label>Description (optional)</Label>
                     <Input value={accDesc} onChange={(e) => setAccDesc(e.target.value)} placeholder="Primary salary checking account" />
                   </div>
+                  <div className="space-y-1.5">
+                    <Label>Icon</Label>
+                    <IconPicker value={accIcon} onChange={setAccIcon} defaultCategory="finance" />
+                  </div>
                   <DialogFooter>
                     <Button type="submit" disabled={busy}>
                       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -617,7 +778,7 @@ export function AccountsClient({
                         >
                           <TableCell className="font-medium">
                             <div className="flex items-center gap-2">
-                              <Wallet className="h-4 w-4 text-primary shrink-0" />
+                              <EnvelopeIcon name={acc.icon || (acc.is_cash_pool ? "coins" : "bank")} className="h-4 w-4 text-primary shrink-0" />
                               <div>
                                 <p>{acc.name}</p>
                                 {acc.description ? (
@@ -846,6 +1007,10 @@ export function AccountsClient({
             <div className="space-y-1.5">
               <Label>Description (optional)</Label>
               <Input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Icon</Label>
+              <IconPicker value={editIcon} onChange={setEditIcon} defaultCategory="finance" />
             </div>
             <DialogFooter>
               <Button type="submit" disabled={busy}>

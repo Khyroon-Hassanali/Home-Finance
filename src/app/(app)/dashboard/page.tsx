@@ -20,6 +20,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { DashboardCharts } from "@/components/dashboard/dashboard-charts";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getHouseholdMemberNames } from "@/lib/household/members";
 import { getLiveFxRates, liveRatesToRecords } from "@/lib/finance/live-fx";
 import { consolidateFiatBalances, convertAmount, formatMoney, isCryptoCurrency } from "@/lib/finance/money";
 import { calculateScheduledFunding } from "@/lib/finance/calculators";
@@ -45,7 +46,7 @@ export default async function DashboardPage() {
     schedRes,
     savingsRes,
     custodyRes,
-    membersRes,
+    memberNameMap,
     expensesRes,
     txRes,
     pendingWithdrawalsRes,
@@ -84,19 +85,15 @@ export default async function DashboardPage() {
       .select("owner_user_id, currency, cached_balance")
       .eq("household_id", hid)
       .eq("kind", "custody"),
-    supabase
-      .from("household_members")
-      .select("user_id, profiles(full_name, email)")
-      .eq("household_id", hid)
-      .eq("status", "active"),
+    getHouseholdMemberNames(supabase, hid, ctx.user),
     supabase
       .from("expenses")
-      .select("amount, currency, envelope_id, merchant_name, occurred_at")
+      .select("amount, currency, envelope_id, category, merchant_name, occurred_at")
       .eq("household_id", hid)
       .gte("occurred_at", monthWindowStartIso),
     supabase
       .from("ledger_transactions")
-      .select("id, tx_type, amount, currency, description, occurred_at, status")
+      .select("id, tx_type, amount, currency, description, initiated_by, occurred_at, status")
       .eq("household_id", hid)
       .order("occurred_at", { ascending: false })
       .limit(8),
@@ -144,14 +141,6 @@ export default async function DashboardPage() {
   const rates = [...savedRates, ...liveRatesToRecords(baseCcy, liveFx.ratesToBase)];
   const envelopes = envelopesRes.data ?? [];
   const expenses = expensesRes.data ?? [];
-
-  const memberNameMap: Record<string, string> = {};
-  for (const m of membersRes.data ?? []) {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
-    memberNameMap[m.user_id as string] = p?.full_name ?? p?.email ?? "Member";
-  }
 
   const bankAndCashSummary = consolidateFiatBalances(
     accounts
@@ -237,7 +226,9 @@ export default async function DashboardPage() {
     return {
       occurredAt: String(exp.occurred_at),
       envelopeId: exp.envelope_id ? String(exp.envelope_id) : null,
-      envelopeName: env ? String(env.name) : "Other",
+      envelopeName: env
+        ? String(env.name)
+        : (exp.category as string | null) || "Direct Account",
       envelopeColor: env ? String(env.color || "#0f766e") : "#64748b",
       amountBase: val,
     };
@@ -617,7 +608,9 @@ export default async function DashboardPage() {
                     <div className="min-w-0">
                       <p className="text-sm font-medium truncate">{tx.description}</p>
                       <p className="text-xs text-muted-foreground">
-                        {tx.tx_type.replace(/_/g, " ")} · {formatDateTime(tx.occurred_at)}
+                        {tx.tx_type.replace(/_/g, " ")} · by{" "}
+                        {memberNameMap[String(tx.initiated_by ?? "")] ?? "Member"} ·{" "}
+                        {formatDateTime(tx.occurred_at)}
                       </p>
                     </div>
                     <div className="text-right shrink-0">

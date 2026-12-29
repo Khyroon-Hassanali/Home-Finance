@@ -8,7 +8,6 @@ import {
   ArrowUpFromLine,
   CheckCircle2,
   Loader2,
-  PiggyBank,
   Play,
   Plus,
   ShieldCheck,
@@ -41,6 +40,7 @@ import {
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
+import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
 import { CURRENCIES, FIAT_CURRENCY_CODES, formatMoney } from "@/lib/finance/money";
 import type { SavingsType } from "@/lib/finance/types";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
@@ -49,6 +49,7 @@ export interface SavingsAccountItem {
   id: string;
   ledger_account_id: string;
   name: string;
+  icon?: string | null;
   savings_type: SavingsType;
   currency: string;
   target_amount: string | null;
@@ -128,6 +129,7 @@ export function SavingsClient({
   const [isShared, setIsShared] = useState(true);
   const [requiredApprovals, setRequiredApprovals] = useState("1");
   const [description, setDescription] = useState("");
+  const [savIcon, setSavIcon] = useState("piggy_bank");
 
   // Contribute dialog
   const [contribSavings, setContribSavings] = useState<SavingsAccountItem | null>(null);
@@ -152,6 +154,7 @@ export function SavingsClient({
   const [editSavTarget, setEditSavTarget] = useState("");
   const [editSavDate, setEditSavDate] = useState("");
   const [editSavDesc, setEditSavDesc] = useState("");
+  const [editSavIcon, setEditSavIcon] = useState("piggy_bank");
   const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
   const selectedStmtSavings = savingsAccounts.find((s) => s.id === stmtSavingsId) ?? null;
 
@@ -168,6 +171,7 @@ export function SavingsClient({
           target_amount: editSavTarget ? Number(editSavTarget) : null,
           target_date: editSavDate || null,
           description: editSavDesc.trim() || null,
+          icon: editSavIcon || "piggy_bank",
           updated_at: new Date().toISOString(),
         })
         .eq("id", selectedStmtSavings.id);
@@ -209,8 +213,9 @@ export function SavingsClient({
     e.preventDefault();
     setBusy(true);
     try {
-      const engine = new FinancialEngine(createClient());
-      await engine.createSavingsAccount({
+      const supabase = createClient();
+      const engine = new FinancialEngine(supabase);
+      const newSavingsId = await engine.createSavingsAccount({
         householdId,
         name,
         currency,
@@ -221,12 +226,16 @@ export function SavingsClient({
         isShared,
         requiredApprovals: Number(requiredApprovals || 1),
       });
+      if (savIcon && savIcon !== "piggy_bank") {
+        await supabase.from("savings_accounts").update({ icon: savIcon }).eq("id", newSavingsId);
+      }
       toast.success("Savings goal created");
       setCreateOpen(false);
       setName("");
       setTargetAmount("");
       setTargetDate("");
       setDescription("");
+      setSavIcon("piggy_bank");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create savings account");
@@ -416,6 +425,10 @@ export function SavingsClient({
                   <Label>Description (optional)</Label>
                   <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="6 months household living reserve" />
                 </div>
+                <div className="space-y-1.5">
+                  <Label>Icon</Label>
+                  <IconPicker value={savIcon} onChange={setSavIcon} defaultCategory="finance" />
+                </div>
                 <DialogFooter>
                   <Button type="submit" disabled={busy}>
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
@@ -456,7 +469,7 @@ export function SavingsClient({
                   <div className="flex items-start justify-between gap-2">
                     <div className="flex items-center gap-2.5">
                       <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-accent text-accent-foreground">
-                        <PiggyBank className="h-5 w-5" />
+                        <EnvelopeIcon name={sav.icon || "piggy_bank"} className="h-5 w-5" />
                       </div>
                       <div>
                         <CardTitle>{sav.name}</CardTitle>
@@ -758,6 +771,7 @@ export function SavingsClient({
           setEditSavTarget(selectedStmtSavings.target_amount ?? "");
           setEditSavDate(selectedStmtSavings.target_date ?? "");
           setEditSavDesc(selectedStmtSavings.description ?? "");
+          setEditSavIcon(selectedStmtSavings.icon || "piggy_bank");
           setEditSavOpen(true);
         }}
         onDelete={handleDeleteSavings}
@@ -805,6 +819,10 @@ export function SavingsClient({
             <div className="space-y-1.5">
               <Label>Description</Label>
               <Input value={editSavDesc} onChange={(e) => setEditSavDesc(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Icon</Label>
+              <IconPicker value={editSavIcon} onChange={setEditSavIcon} defaultCategory="finance" />
             </div>
             <DialogFooter>
               <Button type="submit" disabled={busy}>

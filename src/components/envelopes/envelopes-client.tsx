@@ -15,6 +15,7 @@ import {
   Lock,
   Plus,
   RefreshCw,
+  RotateCcw,
 } from "lucide-react";
 import { addMonths, format } from "date-fns";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -42,14 +43,14 @@ import {
   DialogTrigger,
 } from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ENVELOPE_COLORS, ENVELOPE_ICONS, EnvelopeIcon } from "./envelope-icons";
+import { ENVELOPE_COLORS, EnvelopeIcon, IconPicker } from "./envelope-icons";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { FIAT_CURRENCY_CODES, CURRENCIES, formatMoney, toDecimal } from "@/lib/finance/money";
 import {
   calculateScheduledFunding,
+  evaluatePeriodPoolFunding,
   evaluatePeriodRollover,
-  evaluatePoolFunding,
 } from "@/lib/finance/calculators";
 import type {
   EnvelopePriority,
@@ -77,6 +78,7 @@ export interface EnvelopeListItem {
   rollover_rule: RolloverRule;
   scheduled_funding_enabled: boolean;
   available_balance: string;
+  allocated_this_period: string;
   in_custody_balance: string;
   schedule: {
     target_payment_amount: string;
@@ -107,6 +109,16 @@ export interface CashPoolItem {
   balance: string;
 }
 
+export interface RecentAllocationItem {
+  id: string;
+  amount: string;
+  currency: string;
+  description: string;
+  occurred_at: string;
+  initiated_by_name: string;
+  envelope_count: number;
+}
+
 interface EnvelopesClientProps {
   householdId: string;
   baseCurrency: string;
@@ -114,10 +126,12 @@ interface EnvelopesClientProps {
   canAllocateBudget: boolean;
   canClosePeriod: boolean;
   canTransfer: boolean;
+  canReverse?: boolean;
   enabledModules?: HouseholdModules;
   activePeriod: ActiveBudgetPeriod | null;
   cashPools: CashPoolItem[];
   envelopes: EnvelopeListItem[];
+  recentAllocations?: RecentAllocationItem[];
 }
 
 const PRIORITY_BADGE: Record<EnvelopePriority, { variant: "destructive" | "warning" | "secondary"; label: string }> = {
@@ -133,10 +147,12 @@ export function EnvelopesClient({
   canAllocateBudget,
   canClosePeriod,
   canTransfer,
+  canReverse = false,
   enabledModules = DEFAULT_HOUSEHOLD_MODULES,
   activePeriod,
   cashPools,
   envelopes,
+  recentAllocations = [],
 }: EnvelopesClientProps) {
   const router = useRouter();
   const [filterType, setFilterType] = useState<"all" | EnvelopeType>("all");
@@ -150,6 +166,7 @@ export function EnvelopesClient({
   const [envelopeType, setEnvelopeType] = useState<EnvelopeType>("monthly");
   const [priority, setPriority] = useState<EnvelopePriority>("important");
   const [monthlyTarget, setMonthlyTarget] = useState("");
+  const [openingBalance, setOpeningBalance] = useState("");
   const [rolloverRule, setRolloverRule] = useState<RolloverRule>("return_to_pool");
   const [icon, setIcon] = useState("wallet");
   const [color, setColor] = useState(ENVELOPE_COLORS[0]!);
@@ -190,14 +207,30 @@ export function EnvelopesClient({
   const [trfAmount, setTrfAmount] = useState("");
   const [trfDesc, setTrfDesc] = useState("");
 
+  // Add existing physical cash modal
+  const [existingOpen, setExistingOpen] = useState(false);
+  const [existingEnvId, setExistingEnvId] = useState(
+    envelopes.find((e) => e.envelope_type === "accumulation")?.id ?? envelopes[0]?.id ?? ""
+  );
+  const [existingAmount, setExistingAmount] = useState("");
+  const [existingNote, setExistingNote] = useState("");
+  const [existingDate, setExistingDate] = useState(format(new Date(), "yyyy-MM-dd"));
+
+  // Revert allocation modal
+  const [revertAlloc, setRevertAlloc] = useState<RecentAllocationItem | null>(null);
+  const [revertReason, setRevertReason] = useState("Incorrect allocation");
+
   const basePool = cashPools.find((p) => p.currency === baseCurrency);
   const poolBalance = basePool?.balance ?? "0";
   const baseEnvelopes = envelopes.filter((e) => e.currency === baseCurrency);
   const poolFunding = useMemo(
     () =>
-      evaluatePoolFunding(
+      evaluatePeriodPoolFunding(
         poolBalance,
-        baseEnvelopes.map((e) => e.monthly_target),
+        baseEnvelopes.map((e) => ({
+          monthlyTarget: e.monthly_target,
+          allocatedThisPeriod: e.allocated_this_period,
+        })),
         baseCurrency
       ),
     [poolBalance, baseEnvelopes, baseCurrency]
@@ -230,7 +263,8 @@ export function EnvelopesClient({
   function openAllocateDialog() {
     const initial: Record<string, string> = {};
     for (const env of envelopes) {
-      if (Number(env.monthly_target) > 0) initial[env.id] = String(Number(env.monthly_target));
+      const remaining = Math.max(0, Number(env.monthly_target) - Number(env.allocated_this_period));
+      if (remaining > 0) initial[env.id] = String(remaining);
     }
     setAllocAmounts(initial);
     setAllocCurrency(baseCurrency);
@@ -243,7 +277,7 @@ export function EnvelopesClient({
     try {
       const supabase = createClient();
       const engine = new FinancialEngine(supabase);
-      await engine.createEnvelope({
+      const newEnvelopeId = await engine.createEnvelope({
         householdId,
         name,
         currency,
@@ -265,15 +299,82 @@ export function EnvelopesClient({
           ? Number(monthlyContribution || monthlyTarget || 0)
           : null,
       });
-      toast.success("Envelope created");
+
+      const openingAmt = Number(openingBalance || 0);
+      if (openingAmt > 0) {
+        await engine.recordEnvelopeOpeningBalance({
+          householdId,
+          envelopeId: newEnvelopeId,
+          amount: openingAmt,
+          description: `Existing physical cash balance for ${name.trim()}`,
+        });
+      }
+
+      toast.success(
+        openingAmt > 0
+          ? "Envelope created with existing cash balance"
+          : "Envelope created"
+      );
       setCreateOpen(false);
       setName("");
       setDescription("");
       setMonthlyTarget("");
+      setOpeningBalance("");
       setScheduledEnabled(false);
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create envelope");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleAddExistingCash(e: React.FormEvent) {
+    e.preventDefault();
+    const amt = Number(existingAmount);
+    if (!existingEnvId || !Number.isFinite(amt) || amt <= 0) {
+      toast.error("Select an envelope and enter a positive cash amount.");
+      return;
+    }
+    setBusy(true);
+    try {
+      const engine = new FinancialEngine(createClient());
+      await engine.recordEnvelopeOpeningBalance({
+        householdId,
+        envelopeId: existingEnvId,
+        amount: amt,
+        description: existingNote.trim() || undefined,
+        occurredAt: new Date(`${existingDate}T12:00:00Z`).toISOString(),
+      });
+      toast.success("Existing cash balance recorded (pool & bank accounts untouched)");
+      setExistingOpen(false);
+      setExistingAmount("");
+      setExistingNote("");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to record existing balance");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRevertAllocation(e: React.FormEvent) {
+    e.preventDefault();
+    if (!revertAlloc) return;
+    setBusy(true);
+    try {
+      const engine = new FinancialEngine(createClient());
+      await engine.reverseTransaction({
+        householdId,
+        transactionId: revertAlloc.id,
+        reason: revertReason.trim() || "Reverted envelope allocation",
+      });
+      toast.success("Allocation reverted — funds returned to Monthly Cash Pool");
+      setRevertAlloc(null);
+      setRevertReason("Incorrect allocation");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to revert allocation");
     } finally {
       setBusy(false);
     }
@@ -448,6 +549,77 @@ export function EnvelopesClient({
             </Dialog>
           ) : null}
 
+          {canManageEnvelopes && envelopes.length > 0 ? (
+            <Dialog open={existingOpen} onOpenChange={setExistingOpen}>
+              <DialogTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <HandCoins className="h-4 w-4" />
+                  Add Existing Cash
+                </Button>
+              </DialogTrigger>
+              <DialogContent>
+                <DialogHeader>
+                  <DialogTitle>Add Existing Physical Cash</DialogTitle>
+                  <DialogDescription>
+                    Record money already sitting inside a physical envelope (especially accumulation envelopes). Posts against Opening Balance equity — does not touch your bank accounts or Monthly Cash Pool.
+                  </DialogDescription>
+                </DialogHeader>
+                <form onSubmit={handleAddExistingCash} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Envelope</Label>
+                    <Select value={existingEnvId} onValueChange={setExistingEnvId}>
+                      <SelectTrigger><SelectValue placeholder="Choose envelope" /></SelectTrigger>
+                      <SelectContent>
+                        {envelopes.map((env) => (
+                          <SelectItem key={env.id} value={env.id}>
+                            {env.name} ({env.envelope_type} · {formatMoney(env.available_balance, env.currency)})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Existing amount</Label>
+                      <Input
+                        type="number"
+                        step="any"
+                        min="0.01"
+                        required
+                        placeholder="0"
+                        value={existingAmount}
+                        onChange={(e) => setExistingAmount(e.target.value)}
+                      />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>As-of date</Label>
+                      <Input
+                        type="date"
+                        required
+                        value={existingDate}
+                        onChange={(e) => setExistingDate(e.target.value)}
+                      />
+                    </div>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Note (optional)</Label>
+                    <Input
+                      placeholder="e.g. Carried over from physical rent envelope"
+                      value={existingNote}
+                      onChange={(e) => setExistingNote(e.target.value)}
+                    />
+                  </div>
+                  <DialogFooter>
+                    <Button type="submit" disabled={busy}>
+                      {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                      Save Existing Balance
+                    </Button>
+                  </DialogFooter>
+                </form>
+              </DialogContent>
+            </Dialog>
+          ) : null}
+
           {canManageEnvelopes ? (
             <Dialog open={createOpen} onOpenChange={setCreateOpen}>
               <DialogTrigger asChild>
@@ -456,7 +628,7 @@ export function EnvelopesClient({
                   New Envelope
                 </Button>
               </DialogTrigger>
-              <DialogContent className="max-w-xl">
+              <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
                   <DialogTitle>Create Budget Envelope</DialogTitle>
                   <DialogDescription>
@@ -527,39 +699,27 @@ export function EnvelopesClient({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1.5">
                       <Label>Monthly funding target</Label>
                       <Input type="number" step="any" min="0" placeholder="0" value={monthlyTarget} onChange={(e) => setMonthlyTarget(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label>Existing / opening cash</Label>
+                      <Input type="number" step="any" min="0" placeholder="0" value={openingBalance} onChange={(e) => setOpeningBalance(e.target.value)} />
                     </div>
                     <div className="space-y-1.5">
                       <Label>Description (optional)</Label>
                       <Input placeholder="Weekly market & pantry" value={description} onChange={(e) => setDescription(e.target.value)} />
                     </div>
                   </div>
+                  <p className="text-[11px] text-muted-foreground -mt-2">
+                    Existing / opening cash records money already saved in a physical envelope without deducting your bank accounts or Cash Pool.
+                  </p>
 
                   <div className="space-y-2">
                     <Label>Icon</Label>
-                    <div className="flex flex-wrap gap-1.5">
-                      {ENVELOPE_ICONS.map((item) => {
-                        const Icon = item.icon;
-                        return (
-                          <button
-                            key={item.key}
-                            type="button"
-                            onClick={() => setIcon(item.key)}
-                            className={`flex h-9 w-9 items-center justify-center rounded-lg border transition-colors cursor-pointer ${
-                              icon === item.key
-                                ? "border-primary bg-accent text-accent-foreground"
-                                : "border-border text-muted-foreground hover:bg-secondary"
-                            }`}
-                            title={item.label}
-                          >
-                            <Icon className="h-4 w-4" />
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <IconPicker value={icon} onChange={setIcon} accentColor={color} />
                   </div>
 
                   <div className="space-y-2">
@@ -744,14 +904,23 @@ export function EnvelopesClient({
           </div>
         </CardHeader>
         <CardContent className="space-y-3">
-          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
             <div className="rounded-lg bg-secondary/60 p-3">
               <p className="text-xs text-muted-foreground">Available in Pool</p>
               <p className="text-xl font-bold tabular-nums">{formatMoney(poolFunding.poolAvailable, baseCurrency)}</p>
             </div>
             <div className="rounded-lg bg-secondary/60 p-3">
-              <p className="text-xs text-muted-foreground">Monthly Targets Required</p>
-              <p className="text-xl font-bold tabular-nums">{formatMoney(poolFunding.totalRequired, baseCurrency)}</p>
+              <p className="text-xs text-muted-foreground">Allocated This Period</p>
+              <p className="text-xl font-bold tabular-nums text-primary">
+                {formatMoney(poolFunding.totalAllocatedThisPeriod, baseCurrency)}
+              </p>
+              <p className="text-[11px] text-muted-foreground tabular-nums">
+                of {formatMoney(poolFunding.totalTargets, baseCurrency)} targets
+              </p>
+            </div>
+            <div className="rounded-lg bg-secondary/60 p-3">
+              <p className="text-xs text-muted-foreground">Remaining to Allocate</p>
+              <p className="text-xl font-bold tabular-nums">{formatMoney(poolFunding.remainingToAllocate, baseCurrency)}</p>
             </div>
             <div className="rounded-lg bg-secondary/60 p-3">
               <p className="text-xs text-muted-foreground">Funding Shortfall</p>
@@ -761,17 +930,89 @@ export function EnvelopesClient({
             </div>
           </div>
 
-          {!poolFunding.isSufficient && poolFunding.totalRequired.greaterThan(0) ? (
+          {poolFunding.shortfall.greaterThan(0) ? (
             <Alert variant="warning">
               <AlertTriangle className="h-4 w-4" />
               <AlertTitle>Pool funding shortfall</AlertTitle>
               <AlertDescription>
-                Monthly Cash Pool is short by {formatMoney(poolFunding.shortfall, baseCurrency)} to fully fund all monthly targets. Prioritize <strong>Essential</strong> envelopes first — the system will never fabricate cash.
+                Monthly Cash Pool is short by {formatMoney(poolFunding.shortfall, baseCurrency)} to cover the remaining unallocated targets ({formatMoney(poolFunding.remainingToAllocate, baseCurrency)}). Prioritize <strong>Essential</strong> envelopes first — the system will never fabricate cash.
               </AlertDescription>
             </Alert>
           ) : null}
+
+          {recentAllocations.length > 0 ? (
+            <div className="rounded-lg border border-border bg-secondary/20 p-3 space-y-2">
+              <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wider">
+                Recent Allocations (This Period)
+              </p>
+              <div className="divide-y divide-border/60">
+                {recentAllocations.map((alloc) => (
+                  <div key={alloc.id} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0 text-xs">
+                    <div className="min-w-0">
+                      <p className="font-medium text-foreground truncate">{alloc.description}</p>
+                      <p className="text-muted-foreground">
+                        {formatShortDate(alloc.occurred_at)} · by {alloc.initiated_by_name}
+                        {alloc.envelope_count > 0 ? ` · ${alloc.envelope_count} envelope(s)` : ""}
+                      </p>
+                    </div>
+                    <div className="flex items-center gap-2 shrink-0">
+                      <span className="font-semibold tabular-nums">
+                        {formatMoney(alloc.amount, alloc.currency)}
+                      </span>
+                      {canReverse ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          className="h-7 px-2 text-xs"
+                          onClick={() => setRevertAlloc(alloc)}
+                        >
+                          <RotateCcw className="h-3 w-3" />
+                          Revert
+                        </Button>
+                      ) : null}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          ) : null}
         </CardContent>
       </Card>
+
+      {/* Revert Allocation Confirmation Dialog */}
+      <Dialog open={Boolean(revertAlloc)} onOpenChange={(o) => !o && setRevertAlloc(null)}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Revert Envelope Allocation</DialogTitle>
+            <DialogDescription>
+              Posts an exact reversing entry returning{" "}
+              <strong>{revertAlloc ? formatMoney(revertAlloc.amount, revertAlloc.currency) : ""}</strong>{" "}
+              back to the Monthly Cash Pool and updating this period&apos;s allocated total.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleRevertAllocation} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Reason</Label>
+              <Input
+                required
+                value={revertReason}
+                onChange={(e) => setRevertReason(e.target.value)}
+                placeholder="Allocated wrong amount"
+              />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setRevertAlloc(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="destructive" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Confirm Revert
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       {/* Allocate Dialog */}
       <Dialog open={allocOpen} onOpenChange={setAllocOpen}>
@@ -799,7 +1040,7 @@ export function EnvelopesClient({
                   <div className="min-w-0">
                     <p className="text-sm font-medium truncate">{env.name}</p>
                     <p className="text-xs text-muted-foreground">
-                      Target: {formatMoney(env.monthly_target, env.currency)}
+                      Allocated: {formatMoney(env.allocated_this_period, env.currency)} · Target: {formatMoney(env.monthly_target, env.currency)}
                     </p>
                   </div>
                   <Input
@@ -879,10 +1120,11 @@ export function EnvelopesClient({
                 })
               : null;
 
+            const fundedThisPeriod = Math.max(Number(env.allocated_this_period), bal);
             const pct = sched
               ? Math.min(100, (bal / Math.max(1, Number(sched.targetAmount))) * 100)
               : target > 0
-                ? Math.min(100, (bal / target) * 100)
+                ? Math.min(100, (fundedThisPeriod / target) * 100)
                 : 0;
 
             return (
@@ -968,10 +1210,15 @@ export function EnvelopesClient({
                           </p>
                         ) : null}
                       </div>
-                    ) : bal < target && target > 0 ? (
+                    ) : target > 0 && fundedThisPeriod < target ? (
                       <div className="flex items-center gap-1.5 text-xs text-warning">
                         <Lock className="h-3.5 w-3.5" />
-                        Underfunded by {formatMoney(target - bal, env.currency)}
+                        Underfunded by {formatMoney(target - fundedThisPeriod, env.currency)}
+                      </div>
+                    ) : target > 0 ? (
+                      <div className="flex items-center gap-1.5 text-xs text-success">
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Allocated {formatMoney(fundedThisPeriod, env.currency)} / {formatMoney(target, env.currency)}
                       </div>
                     ) : null}
                   </CardContent>

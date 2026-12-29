@@ -2,12 +2,14 @@ import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
+import { getHouseholdMemberNames } from "@/lib/household/members";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
 import {
   EnvelopesClient,
   type ActiveBudgetPeriod,
   type CashPoolItem,
   type EnvelopeListItem,
+  type RecentAllocationItem,
 } from "@/components/envelopes/envelopes-client";
 import type { PaymentInterval } from "@/lib/finance/types";
 
@@ -19,7 +21,7 @@ export default async function EnvelopesPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [periodRes, poolRes, envRes, schedRes, missionRes] = await Promise.all([
+  const [periodRes, poolRes, envRes, schedRes, missionRes, memberNames] = await Promise.all([
     supabase
       .from("budget_periods")
       .select("id, name, start_date, end_date, expected_funding, actual_funding, shortfall, is_early_allocation, allocated_at")
@@ -53,6 +55,7 @@ export default async function EnvelopesPage() {
       .select("source_envelope_id, amount_withdrawn, amount_spent, amount_returned, amount_transferred_out")
       .eq("household_id", hid)
       .in("status", ["open", "partially_settled", "discrepancy"]),
+    getHouseholdMemberNames(supabase, hid, ctx.user),
   ]);
 
   const extractBal = (rel: unknown): string => {
@@ -74,47 +77,7 @@ export default async function EnvelopesPage() {
     }
   }
 
-  const schedByEnv = new Map(
-    (schedRes.data ?? []).map((s) => [s.envelope_id as string, s])
-  );
-
-  const cashPools: CashPoolItem[] = (poolRes.data ?? []).map((p) => ({
-    id: p.id as string,
-    ledger_account_id: p.ledger_account_id as string,
-    currency: p.currency as string,
-    balance: extractBal(p.ledger_accounts),
-  }));
-
-  const envelopes: EnvelopeListItem[] = (envRes.data ?? []).map((e) => {
-    const s = schedByEnv.get(e.id as string);
-    return {
-      id: e.id as string,
-      ledger_account_id: e.ledger_account_id as string,
-      name: e.name as string,
-      description: (e.description as string | null) ?? null,
-      icon: e.icon as string,
-      color: e.color as string,
-      priority: e.priority as EnvelopeListItem["priority"],
-      envelope_type: e.envelope_type as EnvelopeListItem["envelope_type"],
-      currency: e.currency as string,
-      monthly_target: String(e.monthly_target),
-      rollover_rule: e.rollover_rule as EnvelopeListItem["rollover_rule"],
-      scheduled_funding_enabled: Boolean(e.scheduled_funding_enabled),
-      available_balance: extractBal(e.ledger_accounts),
-      in_custody_balance: String(custodyByEnvelope[e.id as string] ?? 0),
-      schedule: s
-        ? {
-            target_payment_amount: String(s.target_payment_amount),
-            payment_interval: s.payment_interval as PaymentInterval,
-            custom_interval_months: (s.custom_interval_months as number | null) ?? null,
-            next_payment_date: s.next_payment_date as string,
-            funding_start_date: s.funding_start_date as string,
-            monthly_contribution: String(s.monthly_contribution),
-          }
-        : null,
-    };
-  });
-
+  // Compute period-aware allocated_this_period per envelope and recent allocations
   const activePeriod: ActiveBudgetPeriod | null = periodRes.data
     ? {
         id: periodRes.data.id as string,
@@ -129,18 +92,128 @@ export default async function EnvelopesPage() {
       }
     : null;
 
+  const allocatedByEnvLedger: Record<string, number> = {};
+  const recentAllocations: RecentAllocationItem[] = [];
+
+  if (activePeriod) {
+    const { data: periodTxs } = await supabase
+      .from("ledger_transactions")
+      .select("id, tx_type, amount, currency, description, occurred_at, initiated_by, metadata")
+      .eq("household_id", hid)
+      .eq("status", "completed")
+      .in("tx_type", ["envelope_allocation", "envelope_transfer"])
+      .order("occurred_at", { ascending: false })
+      .limit(100);
+
+    const matchingTxs = (periodTxs ?? []).filter((t) => {
+      const meta = (t.metadata ?? {}) as Record<string, unknown>;
+      if (t.tx_type === "envelope_transfer" && meta.revert_allocation !== true) {
+        return false;
+      }
+      if (meta.budget_period_id) {
+        return meta.budget_period_id === activePeriod.id;
+      }
+      return String(t.occurred_at).slice(0, 10) >= activePeriod.start_date;
+    });
+
+    if (matchingTxs.length > 0) {
+      const txIds = matchingTxs.map((t) => String(t.id));
+      const txTypeById = new Map(matchingTxs.map((t) => [String(t.id), String(t.tx_type)]));
+      const { data: entries } = await supabase
+        .from("ledger_entries")
+        .select("transaction_id, ledger_account_id, direction, amount")
+        .eq("household_id", hid)
+        .in("transaction_id", txIds);
+
+      const envCountByTx = new Map<string, number>();
+      for (const entry of entries ?? []) {
+        const txId = String(entry.transaction_id);
+        const txType = txTypeById.get(txId);
+        const ledgerId = String(entry.ledger_account_id);
+        const amt = Number(entry.amount);
+        if (txType === "envelope_allocation" && entry.direction === "debit") {
+          allocatedByEnvLedger[ledgerId] = (allocatedByEnvLedger[ledgerId] ?? 0) + amt;
+          envCountByTx.set(txId, (envCountByTx.get(txId) ?? 0) + 1);
+        } else if (txType === "envelope_transfer" && entry.direction === "credit") {
+          allocatedByEnvLedger[ledgerId] = Math.max(0, (allocatedByEnvLedger[ledgerId] ?? 0) - amt);
+        }
+      }
+
+      for (const t of matchingTxs) {
+        if (t.tx_type !== "envelope_allocation") continue;
+        const txId = String(t.id);
+        recentAllocations.push({
+          id: txId,
+          amount: String(t.amount),
+          currency: String(t.currency),
+          description: String(t.description),
+          occurred_at: String(t.occurred_at),
+          initiated_by_name: memberNames[String(t.initiated_by ?? "")] ?? "Member",
+          envelope_count: envCountByTx.get(txId) ?? 0,
+        });
+      }
+    }
+  }
+
+  const schedByEnv = new Map(
+    (schedRes.data ?? []).map((s) => [s.envelope_id as string, s])
+  );
+
+  const cashPools: CashPoolItem[] = (poolRes.data ?? []).map((p) => ({
+    id: p.id as string,
+    ledger_account_id: p.ledger_account_id as string,
+    currency: p.currency as string,
+    balance: extractBal(p.ledger_accounts),
+  }));
+
+  const envelopes: EnvelopeListItem[] = (envRes.data ?? []).map((e) => {
+    const s = schedByEnv.get(e.id as string);
+    const ledgerId = e.ledger_account_id as string;
+    return {
+      id: e.id as string,
+      ledger_account_id: ledgerId,
+      name: e.name as string,
+      description: (e.description as string | null) ?? null,
+      icon: e.icon as string,
+      color: e.color as string,
+      priority: e.priority as EnvelopeListItem["priority"],
+      envelope_type: e.envelope_type as EnvelopeListItem["envelope_type"],
+      currency: e.currency as string,
+      monthly_target: String(e.monthly_target),
+      rollover_rule: e.rollover_rule as EnvelopeListItem["rollover_rule"],
+      scheduled_funding_enabled: Boolean(e.scheduled_funding_enabled),
+      available_balance: extractBal(e.ledger_accounts),
+      allocated_this_period: String(allocatedByEnvLedger[ledgerId] ?? 0),
+      in_custody_balance: String(custodyByEnvelope[e.id as string] ?? 0),
+      schedule: s
+        ? {
+            target_payment_amount: String(s.target_payment_amount),
+            payment_interval: s.payment_interval as PaymentInterval,
+            custom_interval_months: (s.custom_interval_months as number | null) ?? null,
+            next_payment_date: s.next_payment_date as string,
+            funding_start_date: s.funding_start_date as string,
+            monthly_contribution: String(s.monthly_contribution),
+          }
+        : null,
+    };
+  });
+
+  const canAllocateBudget = canPerform(ctx.membership, "allocate_budget");
+
   return (
     <EnvelopesClient
       householdId={hid}
       baseCurrency={ctx.household.base_currency}
       canManageEnvelopes={canPerform(ctx.membership, "manage_envelopes")}
-      canAllocateBudget={canPerform(ctx.membership, "allocate_budget")}
+      canAllocateBudget={canAllocateBudget}
       canClosePeriod={canPerform(ctx.membership, "close_budget_period")}
       canTransfer={canPerform(ctx.membership, "transfer_funds")}
+      canReverse={canPerform(ctx.membership, "reverse_transaction") || canAllocateBudget}
       enabledModules={ctx.enabledModules}
       activePeriod={activePeriod}
       cashPools={cashPools}
       envelopes={envelopes}
+      recentAllocations={recentAllocations}
     />
   );
 }

@@ -3,6 +3,7 @@ import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
 import { canPerform } from "@/lib/auth/permissions";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { getHouseholdMemberNames } from "@/lib/household/members";
 import { getLiveFxRates } from "@/lib/finance/live-fx";
 import { IncomeClient } from "@/components/income/income-client";
 
@@ -14,7 +15,7 @@ export default async function IncomePage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [txRes, sideRes, accountsRes, membersRes, ratesRes] = await Promise.all([
+  const [txRes, sideRes, accountsRes, memberNames, ratesRes] = await Promise.all([
     supabase
       .from("ledger_transactions")
       .select("id, amount, currency, description, initiated_by, destination_ledger_account_id, occurred_at")
@@ -25,7 +26,7 @@ export default async function IncomePage() {
       .limit(100),
     supabase
       .from("side_incomes")
-      .select("id, owner_user_id, source_name, amount, currency, frequency, is_shared_with_household, received_at, notes")
+      .select("id, owner_user_id, source_name, amount, currency, frequency, is_shared_with_household, received_at, notes, icon")
       .eq("household_id", hid)
       .order("received_at", { ascending: false })
       .limit(150),
@@ -35,10 +36,7 @@ export default async function IncomePage() {
       .eq("household_id", hid)
       .eq("is_archived", false)
       .order("name", { ascending: true }),
-    supabase
-      .from("household_members")
-      .select("user_id, profiles(full_name, email)")
-      .eq("household_id", hid),
+    getHouseholdMemberNames(supabase, hid, ctx.user),
     supabase
       .from("exchange_rates")
       .select("base_currency, quote_currency, rate, effective_at")
@@ -47,14 +45,6 @@ export default async function IncomePage() {
   ]);
 
   const liveFx = await getLiveFxRates(ctx.household.base_currency, ratesRes.data ?? []);
-
-  const memberNames: Record<string, string> = {};
-  for (const m of membersRes.data ?? []) {
-    const p = (Array.isArray(m.profiles) ? m.profiles[0] : m.profiles) as
-      | { full_name?: string; email?: string }
-      | null;
-    memberNames[m.user_id as string] = p?.full_name ?? p?.email ?? "Member";
-  }
 
   return (
     <IncomeClient
@@ -89,6 +79,7 @@ export default async function IncomePage() {
         is_shared_with_household: Boolean(s.is_shared_with_household),
         received_at: s.received_at as string,
         notes: (s.notes as string | null) ?? null,
+        icon: (s.icon as string | null) ?? null,
       }))}
     />
   );

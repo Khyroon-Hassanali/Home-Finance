@@ -39,6 +39,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
 import { EntityStatementDialog, type StatementKind } from "@/components/finance/entity-statement-dialog";
+import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import {
@@ -68,6 +69,7 @@ interface SideIncomeItem {
   is_shared_with_household: boolean;
   received_at: string;
   notes: string | null;
+  icon?: string | null;
 }
 
 interface IncomeClientProps {
@@ -115,6 +117,7 @@ export function IncomeClient({
   const [sideFreq, setSideFreq] = useState("one_time");
   const [sideDate, setSideDate] = useState(() => new Date().toISOString().slice(0, 10));
   const [sideNotes, setSideNotes] = useState("");
+  const [sideIcon, setSideIcon] = useState("trending_up");
   const [sideShared, setSideShared] = useState(false);
 
   // Shared household income dialog
@@ -130,6 +133,7 @@ export function IncomeClient({
   const [editSideCurrency, setEditSideCurrency] = useState(baseCurrency);
   const [editSideFreq, setEditSideFreq] = useState("one_time");
   const [editSideNotes, setEditSideNotes] = useState("");
+  const [editSideIcon, setEditSideIcon] = useState("trending_up");
   const [editSideShared, setEditSideShared] = useState(false);
 
   const selectedSide =
@@ -141,6 +145,7 @@ export function IncomeClient({
     setEditSideCurrency(s.currency);
     setEditSideFreq(s.frequency);
     setEditSideNotes(s.notes ?? "");
+    setEditSideIcon(s.icon || "trending_up");
     setEditSideShared(s.is_shared_with_household);
     setEditSideOpen(true);
   }
@@ -158,6 +163,7 @@ export function IncomeClient({
           currency: editSideCurrency,
           frequency: editSideFreq,
           notes: editSideNotes.trim() || null,
+          icon: editSideIcon || "trending_up",
           is_shared_with_household: editSideShared,
           updated_at: new Date().toISOString(),
         })
@@ -256,6 +262,7 @@ export function IncomeClient({
         is_shared_with_household: sideShared,
         received_at: new Date(`${sideDate}T12:00:00Z`).toISOString(),
         notes: sideNotes.trim() || null,
+        icon: sideIcon || "trending_up",
       });
       if (error) throw new Error(error.message);
       toast.success(
@@ -455,6 +462,11 @@ export function IncomeClient({
                     value={sideNotes}
                     onChange={(e) => setSideNotes(e.target.value)}
                   />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Icon</Label>
+                  <IconPicker value={sideIcon} onChange={setSideIcon} defaultCategory="finance" />
                 </div>
 
                 <div className="flex items-center justify-between rounded-lg border border-border bg-secondary/40 p-3">
@@ -675,10 +687,17 @@ export function IncomeClient({
                         className="cursor-pointer hover:bg-secondary/60 transition-colors"
                       >
                         <TableCell>
-                          <p className="font-medium">{s.source_name}</p>
-                          {s.notes ? (
-                            <p className="text-xs text-muted-foreground">{s.notes}</p>
-                          ) : null}
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-secondary text-primary">
+                              <EnvelopeIcon name={s.icon || "trending_up"} className="h-3.5 w-3.5" />
+                            </span>
+                            <div>
+                              <p className="font-medium">{s.source_name}</p>
+                              {s.notes ? (
+                                <p className="text-xs text-muted-foreground">{s.notes}</p>
+                              ) : null}
+                            </div>
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline">Side · {FREQUENCY_LABELS[s.frequency] ?? s.frequency}</Badge>
@@ -745,10 +764,17 @@ export function IncomeClient({
                         className="cursor-pointer hover:bg-secondary/60 transition-colors"
                       >
                         <TableCell>
-                          <p className="font-medium">{s.source_name}</p>
-                          {s.notes ? (
-                            <p className="text-xs text-muted-foreground">{s.notes}</p>
-                          ) : null}
+                          <div className="flex items-center gap-2">
+                            <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md bg-secondary text-primary">
+                              <EnvelopeIcon name={s.icon || "trending_up"} className="h-3.5 w-3.5" />
+                            </span>
+                            <div>
+                              <p className="font-medium">{s.source_name}</p>
+                              {s.notes ? (
+                                <p className="text-xs text-muted-foreground">{s.notes}</p>
+                              ) : null}
+                            </div>
+                          </div>
                         </TableCell>
                         <TableCell>
                           <Badge variant="outline">{FREQUENCY_LABELS[s.frequency] ?? s.frequency}</Badge>
@@ -862,6 +888,10 @@ export function IncomeClient({
             <div className="space-y-1.5">
               <Label>Notes (optional)</Label>
               <Input value={editSideNotes} onChange={(e) => setEditSideNotes(e.target.value)} />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Icon</Label>
+              <IconPicker value={editSideIcon} onChange={setEditSideIcon} defaultCategory="finance" />
             </div>
             <div className="flex items-center justify-between rounded-lg border border-border p-3">
               <span className="text-sm font-medium">Visible to household</span>

@@ -220,3 +220,57 @@ export function evaluatePoolFunding(
     isSufficient: available.greaterThanOrEqualTo(totalRequired),
   };
 }
+
+export interface PeriodEnvelopeFundingInput {
+  monthlyTarget: string | number;
+  allocatedThisPeriod: string | number;
+}
+
+export interface PeriodPoolFundingStatus {
+  currency: string;
+  poolAvailable: Decimal;
+  totalTargets: Decimal;
+  totalAllocatedThisPeriod: Decimal;
+  remainingToAllocate: Decimal;
+  shortfall: Decimal;
+  isSufficient: boolean;
+}
+
+/**
+ * Period-aware pool funding calculation: subtracts what has already been
+ * allocated to each envelope during the active budget period so envelopes
+ * that are already funded do NOT count as a shortfall.
+ */
+export function evaluatePeriodPoolFunding(
+  poolAvailable: string | number,
+  envelopes: ReadonlyArray<PeriodEnvelopeFundingInput>,
+  currency: string
+): PeriodPoolFundingStatus {
+  const available = roundForCurrency(toDecimal(poolAvailable), currency);
+  let totalTargets = new Decimal(0);
+  let totalAllocatedThisPeriod = new Decimal(0);
+  let remainingToAllocate = new Decimal(0);
+
+  for (const env of envelopes) {
+    const target = Decimal.max(0, toDecimal(env.monthlyTarget));
+    const allocated = Decimal.max(0, toDecimal(env.allocatedThisPeriod));
+    totalTargets = totalTargets.plus(target);
+    totalAllocatedThisPeriod = totalAllocatedThisPeriod.plus(allocated);
+    remainingToAllocate = remainingToAllocate.plus(Decimal.max(0, target.minus(allocated)));
+  }
+
+  totalTargets = roundForCurrency(totalTargets, currency);
+  totalAllocatedThisPeriod = roundForCurrency(totalAllocatedThisPeriod, currency);
+  remainingToAllocate = roundForCurrency(remainingToAllocate, currency);
+  const shortfall = roundForCurrency(Decimal.max(0, remainingToAllocate.minus(available)), currency);
+
+  return {
+    currency,
+    poolAvailable: available,
+    totalTargets,
+    totalAllocatedThisPeriod,
+    remainingToAllocate,
+    shortfall,
+    isSufficient: available.greaterThanOrEqualTo(remainingToAllocate),
+  };
+}

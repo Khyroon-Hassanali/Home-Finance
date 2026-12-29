@@ -6,8 +6,10 @@ import { toast } from "sonner";
 import {
   CalendarClock,
   CheckCircle2,
+  HandCoins,
   Loader2,
   Pencil,
+  RotateCcw,
   Trash2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -32,7 +34,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
-import { ENVELOPE_COLORS, ENVELOPE_ICONS } from "./envelope-icons";
+import { ENVELOPE_COLORS, IconPicker } from "./envelope-icons";
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { formatMoney } from "@/lib/finance/money";
@@ -56,6 +58,9 @@ export interface ScheduleInfo {
 
 interface EnvelopeDetailActionsProps {
   householdId: string;
+  currency: string;
+  availableBalance: string;
+  activePeriodId?: string | null;
   envelope: {
     id: string;
     name: string;
@@ -70,16 +75,30 @@ interface EnvelopeDetailActionsProps {
   };
   schedule?: ScheduleInfo | null;
   canManage: boolean;
+  canAllocateBudget?: boolean;
 }
 
 export function EnvelopeDetailActions({
   householdId,
+  currency,
+  availableBalance,
+  activePeriodId = null,
   envelope,
   schedule,
   canManage,
+  canAllocateBudget = false,
 }: EnvelopeDetailActionsProps) {
   const router = useRouter();
   const [editOpen, setEditOpen] = useState(false);
+  const [openingOpen, setOpeningOpen] = useState(false);
+  const [openingAmount, setOpeningAmount] = useState("");
+  const [openingNote, setOpeningNote] = useState("");
+  const [openingDate, setOpeningDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [returnAmount, setReturnAmount] = useState(
+    Number(availableBalance) > 0 ? String(Number(availableBalance)) : ""
+  );
+  const [returnReason, setReturnReason] = useState("");
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [busy, setBusy] = useState(false);
 
@@ -119,7 +138,66 @@ export function EnvelopeDetailActions({
   );
   const [clearOverdue, setClearOverdue] = useState(true);
 
-  if (!canManage) return null;
+  if (!canManage && !canAllocateBudget) return null;
+
+  async function handleAddExistingCash(e: React.FormEvent) {
+    e.preventDefault();
+    const amt = Number(openingAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.error("Enter a valid positive amount.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await new FinancialEngine(createClient()).recordEnvelopeOpeningBalance({
+        householdId,
+        envelopeId: envelope.id,
+        amount: amt,
+        description: openingNote.trim() || undefined,
+        occurredAt: new Date(`${openingDate}T12:00:00Z`).toISOString(),
+      });
+      toast.success("Existing cash balance added to envelope");
+      setOpeningOpen(false);
+      setOpeningAmount("");
+      setOpeningNote("");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to add existing cash");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleReturnToPool(e: React.FormEvent) {
+    e.preventDefault();
+    const amt = Number(returnAmount);
+    if (!Number.isFinite(amt) || amt <= 0) {
+      toast.error("Enter a valid positive amount.");
+      return;
+    }
+    if (amt > Number(availableBalance)) {
+      toast.error("Amount exceeds this envelope's available balance.");
+      return;
+    }
+    setBusy(true);
+    try {
+      await new FinancialEngine(createClient()).returnEnvelopeToPool({
+        householdId,
+        envelopeId: envelope.id,
+        amount: amt,
+        budgetPeriodId: activePeriodId,
+        reason: returnReason.trim() || undefined,
+      });
+      toast.success("Funds returned to Monthly Cash Pool");
+      setReturnOpen(false);
+      setReturnReason("");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to return funds to pool");
+    } finally {
+      setBusy(false);
+    }
+  }
 
   async function handleSave(e: React.FormEvent) {
     e.preventDefault();
@@ -192,39 +270,155 @@ export function EnvelopeDetailActions({
 
   return (
     <div className="flex flex-wrap items-center gap-2">
-      <Button type="button" size="sm" variant="outline" onClick={() => setEditOpen(true)}>
-        <Pencil className="h-3.5 w-3.5" />
-        Edit / Fix Schedule
-      </Button>
+      {canManage ? (
+        <Button type="button" size="sm" variant="outline" onClick={() => setOpeningOpen(true)}>
+          <HandCoins className="h-3.5 w-3.5" />
+          Add Existing Cash
+        </Button>
+      ) : null}
 
-      {confirmDelete ? (
-        <>
-          <Button
-            type="button"
-            size="sm"
-            variant="destructive"
-            disabled={busy}
-            onClick={() => void handleDelete()}
-          >
-            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
-            Confirm Delete
-          </Button>
-          <Button type="button" size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>
-            Cancel
-          </Button>
-        </>
-      ) : (
+      {(canAllocateBudget || canManage) && Number(availableBalance) > 0 ? (
         <Button
           type="button"
           size="sm"
           variant="outline"
-          className="text-destructive border-destructive/30 hover:bg-destructive/10"
-          onClick={() => setConfirmDelete(true)}
+          onClick={() => {
+            setReturnAmount(String(Number(availableBalance)));
+            setReturnOpen(true);
+          }}
         >
-          <Trash2 className="h-3.5 w-3.5" />
-          Delete / Archive
+          <RotateCcw className="h-3.5 w-3.5" />
+          Return to Pool
         </Button>
-      )}
+      ) : null}
+
+      {canManage ? (
+        <Button type="button" size="sm" variant="outline" onClick={() => setEditOpen(true)}>
+          <Pencil className="h-3.5 w-3.5" />
+          Edit / Fix Schedule
+        </Button>
+      ) : null}
+
+      {canManage ? (
+        confirmDelete ? (
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="destructive"
+              disabled={busy}
+              onClick={() => void handleDelete()}
+            >
+              {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+              Confirm Delete
+            </Button>
+            <Button type="button" size="sm" variant="outline" onClick={() => setConfirmDelete(false)}>
+              Cancel
+            </Button>
+          </>
+        ) : (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="text-destructive border-destructive/30 hover:bg-destructive/10"
+            onClick={() => setConfirmDelete(true)}
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            Delete / Archive
+          </Button>
+        )
+      ) : null}
+
+      {/* Add Existing Cash Dialog */}
+      <Dialog open={openingOpen} onOpenChange={setOpeningOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Add Existing Physical Cash</DialogTitle>
+            <DialogDescription>
+              Record money already held in <strong>{envelope.name}</strong> from before using Vellum. Does not deduct your bank accounts or Monthly Cash Pool.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleAddExistingCash} className="space-y-4">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="space-y-1.5">
+                <Label>Amount ({currency})</Label>
+                <Input
+                  type="number"
+                  step="any"
+                  min="0.01"
+                  required
+                  value={openingAmount}
+                  onChange={(e) => setOpeningAmount(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label>As-of date</Label>
+                <Input
+                  type="date"
+                  required
+                  value={openingDate}
+                  onChange={(e) => setOpeningDate(e.target.value)}
+                />
+              </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Note (optional)</Label>
+              <Input
+                placeholder="e.g. Existing physical envelope balance"
+                value={openingNote}
+                onChange={(e) => setOpeningNote(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Save Balance
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      {/* Return to Monthly Cash Pool Dialog */}
+      <Dialog open={returnOpen} onOpenChange={setReturnOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Return Funds to Monthly Cash Pool</DialogTitle>
+            <DialogDescription>
+              Move part or all of <strong>{envelope.name}</strong>&apos;s balance ({formatMoney(availableBalance, currency)}) back into the Monthly Cash Pool.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleReturnToPool} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Amount to return ({currency})</Label>
+              <Input
+                type="number"
+                step="any"
+                min="0.01"
+                max={Number(availableBalance)}
+                required
+                value={returnAmount}
+                onChange={(e) => setReturnAmount(e.target.value)}
+              />
+            </div>
+            <div className="space-y-1.5">
+              <Label>Reason (optional)</Label>
+              <Input
+                placeholder="e.g. Allocated extra cash by mistake"
+                value={returnReason}
+                onChange={(e) => setReturnReason(e.target.value)}
+              />
+            </div>
+            <DialogFooter>
+              <Button type="submit" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Return to Pool
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={editOpen} onOpenChange={setEditOpen}>
         <DialogContent className="max-w-xl max-h-[90vh] overflow-y-auto">
@@ -275,31 +469,21 @@ export function EnvelopeDetailActions({
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div className="space-y-1.5">
-                <Label>Rollover rule</Label>
-                <Select value={rollover} onValueChange={(v) => setRollover(v as RolloverRule)}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="return_to_pool">Return to pool</SelectItem>
-                    <SelectItem value="keep_in_envelope">Keep in envelope</SelectItem>
-                    <SelectItem value="custom">Custom</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-              <div className="space-y-1.5">
-                <Label>Icon</Label>
-                <Select value={icon} onValueChange={setIcon}>
-                  <SelectTrigger><SelectValue /></SelectTrigger>
-                  <SelectContent>
-                    {ENVELOPE_ICONS.map((ic) => (
-                      <SelectItem key={ic.key} value={ic.key}>
-                        {ic.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+            <div className="space-y-1.5">
+              <Label>Rollover rule</Label>
+              <Select value={rollover} onValueChange={(v) => setRollover(v as RolloverRule)}>
+                <SelectTrigger><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="return_to_pool">Return to pool</SelectItem>
+                  <SelectItem value="keep_in_envelope">Keep in envelope</SelectItem>
+                  <SelectItem value="custom">Custom</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label>Icon</Label>
+              <IconPicker value={icon} onChange={setIcon} accentColor={color} />
             </div>
 
             <div className="space-y-1.5">
@@ -620,6 +804,86 @@ export function ScheduledCyclesManager({
               Save Due Date
             </Button>
           </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+export function EnvelopeRevertTxButton({
+  householdId,
+  transactionId,
+  txType,
+  description,
+  amountLabel,
+}: {
+  householdId: string;
+  transactionId: string;
+  txType: string;
+  description: string;
+  amountLabel: string;
+}) {
+  const router = useRouter();
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState(
+    txType === "envelope_allocation" ? "Reverted envelope allocation" : "Corrected opening balance"
+  );
+  const [busy, setBusy] = useState(false);
+
+  async function handleConfirm(e: React.FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await new FinancialEngine(createClient()).reverseTransaction({
+        householdId,
+        transactionId,
+        reason: reason.trim() || "Reverted from envelope detail",
+      });
+      toast.success("Transaction reverted cleanly");
+      setOpen(false);
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to revert transaction");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <>
+      <Button
+        type="button"
+        size="sm"
+        variant="ghost"
+        className="h-7 px-2 text-xs"
+        onClick={() => setOpen(true)}
+      >
+        <RotateCcw className="h-3 w-3" />
+        Revert
+      </Button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-md">
+          <DialogHeader>
+            <DialogTitle>Revert Transaction</DialogTitle>
+            <DialogDescription>
+              Posts inverse double-entry lines for <strong>{description}</strong> ({amountLabel}). The original transaction remains visible as reversed.
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={handleConfirm} className="space-y-4">
+            <div className="space-y-1.5">
+              <Label>Reason</Label>
+              <Input required value={reason} onChange={(e) => setReason(e.target.value)} />
+            </div>
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={() => setOpen(false)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="destructive" disabled={busy}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Confirm Revert
+              </Button>
+            </DialogFooter>
+          </form>
         </DialogContent>
       </Dialog>
     </>

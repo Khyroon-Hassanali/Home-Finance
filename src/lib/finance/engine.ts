@@ -412,6 +412,64 @@ export class FinancialEngine {
     return id as string;
   }
 
+  async recordEnvelopeOpeningBalance(input: {
+    householdId: string;
+    envelopeId: string;
+    amount: number;
+    description?: string | null;
+    occurredAt?: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      envelopeId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      description: z.string().max(240).nullable().optional(),
+      occurredAt: z.string().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: txId, error } = await this.client.rpc("rpc_record_envelope_opening_balance", {
+      p_household_id: data.householdId,
+      p_envelope_id: data.envelopeId,
+      p_amount: data.amount,
+      p_description: data.description || null,
+      p_occurred_at: data.occurredAt ?? new Date().toISOString(),
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("env_open"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
+  async returnEnvelopeToPool(input: {
+    householdId: string;
+    envelopeId: string;
+    amount: number;
+    budgetPeriodId?: string | null;
+    reason?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      envelopeId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      budgetPeriodId: z.string().uuid().nullable().optional(),
+      reason: z.string().max(240).nullable().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: txId, error } = await this.client.rpc("rpc_return_envelope_to_pool", {
+      p_household_id: data.householdId,
+      p_envelope_id: data.envelopeId,
+      p_amount: data.amount,
+      p_budget_period_id: data.budgetPeriodId ?? null,
+      p_reason: data.reason || null,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("env_ret"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
+
   async deleteOrArchiveAccount(householdId: string, accountId: string): Promise<"deleted" | "archived"> {
     const { data, error } = await this.client.rpc("rpc_delete_or_archive_account", {
       p_household_id: householdId,
