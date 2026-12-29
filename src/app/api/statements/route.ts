@@ -40,6 +40,7 @@ export interface StatementTransactionRow {
 
 export interface StatementResponsePayload {
   kind: string;
+  transactionId?: string | null;
   title: string;
   subtitle: string;
   currency: string;
@@ -351,6 +352,7 @@ export async function GET(request: Request) {
 
       payload = {
         kind,
+        transactionId: exp.transaction_id ? String(exp.transaction_id) : null,
         title: String(exp.description),
         subtitle: `${envName ?? "Direct Account Expense"} · ${String(exp.payment_method).replace(/_/g, " ")}`,
         currency: String(exp.currency),
@@ -400,6 +402,7 @@ export async function GET(request: Request) {
 
       payload = {
         kind,
+        transactionId: String(tx.id),
         title: String(tx.description),
         subtitle: "Shared Household Income",
         currency: String(tx.currency),

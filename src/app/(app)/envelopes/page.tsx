@@ -93,17 +93,50 @@ export default async function EnvelopesPage() {
     : null;
 
   const allocatedByEnvLedger: Record<string, number> = {};
+  const lastPeriodByEnvLedger: Record<string, number> = {};
   const recentAllocations: RecentAllocationItem[] = [];
 
   if (activePeriod) {
-    const { data: periodTxs } = await supabase
-      .from("ledger_transactions")
-      .select("id, tx_type, amount, currency, description, occurred_at, initiated_by, metadata")
-      .eq("household_id", hid)
-      .eq("status", "completed")
-      .in("tx_type", ["envelope_allocation", "envelope_transfer"])
-      .order("occurred_at", { ascending: false })
-      .limit(100);
+    const [periodTxsRes, lastClosedRes] = await Promise.all([
+      supabase
+        .from("ledger_transactions")
+        .select("id, tx_type, amount, currency, description, occurred_at, initiated_by, metadata")
+        .eq("household_id", hid)
+        .eq("status", "completed")
+        .in("tx_type", ["envelope_allocation", "envelope_transfer"])
+        .order("occurred_at", { ascending: false })
+        .limit(100),
+      supabase
+        .from("budget_periods")
+        .select("id")
+        .eq("household_id", hid)
+        .eq("status", "closed")
+        .order("end_date", { ascending: false })
+        .limit(1)
+        .maybeSingle(),
+    ]);
+    const periodTxs = periodTxsRes.data;
+
+    if (lastClosedRes.data?.id) {
+      const prevIds = (periodTxs ?? [])
+        .filter((t) => {
+          const meta = (t.metadata ?? {}) as Record<string, unknown>;
+          return t.tx_type === "envelope_allocation" && meta.budget_period_id === lastClosedRes.data!.id;
+        })
+        .map((t) => String(t.id));
+      if (prevIds.length > 0) {
+        const { data: prevEntries } = await supabase
+          .from("ledger_entries")
+          .select("ledger_account_id, amount")
+          .eq("household_id", hid)
+          .eq("direction", "debit")
+          .in("transaction_id", prevIds);
+        for (const pe of prevEntries ?? []) {
+          const lid = String(pe.ledger_account_id);
+          lastPeriodByEnvLedger[lid] = (lastPeriodByEnvLedger[lid] ?? 0) + Number(pe.amount);
+        }
+      }
+    }
 
     const matchingTxs = (periodTxs ?? []).filter((t) => {
       const meta = (t.metadata ?? {}) as Record<string, unknown>;
@@ -200,6 +233,12 @@ export default async function EnvelopesPage() {
 
   const canAllocateBudget = canPerform(ctx.membership, "allocate_budget");
 
+  const lastPeriodAllocations: Record<string, number> = {};
+  for (const e of envRes.data ?? []) {
+    const amt = lastPeriodByEnvLedger[String(e.ledger_account_id)] ?? 0;
+    if (amt > 0) lastPeriodAllocations[String(e.id)] = amt;
+  }
+
   return (
     <EnvelopesClient
       householdId={hid}
@@ -214,6 +253,7 @@ export default async function EnvelopesPage() {
       cashPools={cashPools}
       envelopes={envelopes}
       recentAllocations={recentAllocations}
+      lastPeriodAllocations={lastPeriodAllocations}
     />
   );
 }

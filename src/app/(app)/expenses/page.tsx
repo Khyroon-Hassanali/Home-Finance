@@ -20,7 +20,7 @@ export default async function ExpensesPage({
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [envRes, accRes, misRes, merchRes, expRes, ratesRes, memberNames] = await Promise.all([
+  const [envRes, accRes, misRes, merchRes, expRes, splitsRes, ratesRes, memberNames] = await Promise.all([
     supabase
       .from("envelopes")
       .select("id, name, currency, ledger_accounts(cached_balance)")
@@ -49,12 +49,22 @@ export default async function ExpensesPage({
       .order("occurred_at", { ascending: false })
       .limit(100),
     supabase
+      .from("expense_splits")
+      .select("expense_id, amount")
+      .eq("household_id", hid),
+    supabase
       .from("exchange_rates")
       .select("base_currency, quote_currency, rate, effective_at")
       .eq("household_id", hid)
       .order("effective_at", { ascending: false }),
     getHouseholdMemberNames(supabase, hid, ctx.user),
   ]);
+
+  const splitCountByExpense = new Map<string, number>();
+  for (const sp of splitsRes.data ?? []) {
+    const eid = String(sp.expense_id);
+    splitCountByExpense.set(eid, (splitCountByExpense.get(eid) ?? 0) + 1);
+  }
 
   const liveFx = await getLiveFxRates(ctx.household.base_currency, ratesRes.data ?? []);
 
@@ -134,6 +144,10 @@ export default async function ExpensesPage({
           description: e.description as string,
           receipt_path: (e.receipt_path as string | null) ?? null,
           is_wrong_envelope: Boolean(e.is_wrong_envelope),
+          is_split: Boolean(e.is_split),
+          split_count: splitCountByExpense.get(e.id as string) ?? 0,
+          tags: Array.isArray(e.tags) ? e.tags.map(String) : [],
+          transaction_id: (e.transaction_id as string | null) ?? null,
           occurred_at: e.occurred_at as string,
         };
       })}

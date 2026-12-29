@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
+import { TransactionComments } from "@/components/finance/transaction-comments";
 import { formatMoney } from "@/lib/finance/money";
 import { formatDateTime } from "@/lib/utils";
 import type { StatementResponsePayload } from "@/app/api/statements/route";
@@ -287,6 +288,15 @@ export function EntityStatementDialog({
                 </>
               )}
             </div>
+
+            {data.transactionId ? (
+              <div className="border-t border-border pt-4">
+                <TransactionComments
+                  householdId={householdId}
+                  transactionId={data.transactionId}
+                />
+              </div>
+            ) : null}
           </div>
         ) : null}
 

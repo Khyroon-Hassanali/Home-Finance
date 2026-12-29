@@ -3,7 +3,7 @@
 import { useState, useMemo } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
-import { Loader2, RotateCcw, ScrollText, Search, ShieldAlert } from "lucide-react";
+import { Loader2, MessageSquare, RotateCcw, ScrollText, Search, ShieldAlert, Tag, X } from "lucide-react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -30,6 +30,7 @@ import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { formatMoney } from "@/lib/finance/money";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
+import { TransactionComments } from "@/components/finance/transaction-comments";
 import { formatDateTime } from "@/lib/utils";
 
 export interface TimelineTxItem {
@@ -44,6 +45,8 @@ export interface TimelineTxItem {
   initiated_by: string;
   description: string;
   occurred_at: string;
+  tags?: string[];
+  comment_count?: number;
 }
 
 export interface AuditLogItem {
@@ -58,6 +61,7 @@ export interface AuditLogItem {
 
 interface TimelineClientProps {
   householdId: string;
+  userId?: string;
   baseCurrency?: string;
   liveRatesToBase?: Record<string, number>;
   canReverse: boolean;
@@ -68,6 +72,7 @@ interface TimelineClientProps {
 
 export function TimelineClient({
   householdId,
+  userId = "",
   baseCurrency = "TZS",
   liveRatesToBase = {},
   canReverse,
@@ -81,6 +86,7 @@ export function TimelineClient({
   const [currencyFilter, setCurrencyFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
   const [actorFilter, setActorFilter] = useState("all");
+  const [tagFilter, setTagFilter] = useState("all");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
@@ -89,8 +95,16 @@ export function TimelineClient({
   const [revReason, setRevReason] = useState("");
   const [busy, setBusy] = useState(false);
 
+  // Discussion & Tags modal
+  const [discussTx, setDiscussTx] = useState<TimelineTxItem | null>(null);
+  const [newTagText, setNewTagText] = useState("");
+  const [tagBusy, setTagBusy] = useState(false);
+
   const txTypes = Array.from(new Set(transactions.map((t) => t.tx_type))).sort();
   const currencies = Array.from(new Set(transactions.map((t) => t.currency))).sort();
+  const allTags = Array.from(
+    new Set(transactions.flatMap((t) => t.tags ?? []))
+  ).sort();
   const actors = Array.from(new Set(transactions.map((t) => t.initiated_by)));
 
   const filteredTx = useMemo(() => {
@@ -99,16 +113,61 @@ export function TimelineClient({
       if (currencyFilter !== "all" && t.currency !== currencyFilter) return false;
       if (statusFilter !== "all" && t.status !== statusFilter) return false;
       if (actorFilter !== "all" && t.initiated_by !== actorFilter) return false;
+      if (tagFilter !== "all" && !(t.tags ?? []).includes(tagFilter)) return false;
       if (dateFrom && t.occurred_at.slice(0, 10) < dateFrom) return false;
       if (dateTo && t.occurred_at.slice(0, 10) > dateTo) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        const hay = `${t.description} ${t.source_name ?? ""} ${t.destination_name ?? ""} ${t.tx_type}`.toLowerCase();
+        const hay = `${t.description} ${t.source_name ?? ""} ${t.destination_name ?? ""} ${t.tx_type} ${(t.tags ?? []).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [transactions, typeFilter, currencyFilter, statusFilter, actorFilter, dateFrom, dateTo, search]);
+  }, [transactions, typeFilter, currencyFilter, statusFilter, actorFilter, tagFilter, dateFrom, dateTo, search]);
+
+  async function handleAddTag(e: React.FormEvent) {
+    e.preventDefault();
+    if (!discussTx || !userId) return;
+    const clean = newTagText.trim().toLowerCase().replace(/^#+/, "");
+    if (!clean) return;
+    setTagBusy(true);
+    try {
+      const { error } = await createClient().from("transaction_tags").insert({
+        household_id: householdId,
+        transaction_id: discussTx.id,
+        tag: clean,
+        created_by: userId,
+      });
+      if (error && !error.message.includes("duplicate")) throw new Error(error.message);
+      setNewTagText("");
+      setDiscussTx((prev) =>
+        prev && !((prev.tags ?? []).includes(clean))
+          ? { ...prev, tags: [...(prev.tags ?? []), clean] }
+          : prev
+      );
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to add tag");
+    } finally {
+      setTagBusy(false);
+    }
+  }
+
+  async function handleRemoveTag(txId: string, tag: string) {
+    try {
+      await createClient()
+        .from("transaction_tags")
+        .delete()
+        .eq("transaction_id", txId)
+        .eq("tag", tag);
+      setDiscussTx((prev) =>
+        prev ? { ...prev, tags: (prev.tags ?? []).filter((t) => t !== tag) } : prev
+      );
+      router.refresh();
+    } catch {
+      toast.error("Failed to remove tag");
+    }
+  }
 
   async function handleReverse(e: React.FormEvent) {
     e.preventDefault();
@@ -189,6 +248,15 @@ export function TimelineClient({
                   {actors.map((a) => <SelectItem key={a} value={a}>{memberNames[a] ?? "Member"}</SelectItem>)}
                 </SelectContent>
               </Select>
+              {allTags.length > 0 ? (
+                <Select value={tagFilter} onValueChange={setTagFilter}>
+                  <SelectTrigger><SelectValue placeholder="All tags" /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All tags</SelectItem>
+                    {allTags.map((tg) => <SelectItem key={tg} value={tg}>#{tg}</SelectItem>)}
+                  </SelectContent>
+                </Select>
+              ) : null}
               <Input type="date" value={dateFrom} onChange={(e) => setDateFrom(e.target.value)} aria-label="From date" />
               <Input type="date" value={dateTo} onChange={(e) => setDateTo(e.target.value)} aria-label="To date" />
             </CardContent>
@@ -227,6 +295,20 @@ export function TimelineClient({
                             {t.tx_type.replace(/_/g, " ")}
                             {t.exchange_rate ? ` · FX rate: ${t.exchange_rate}` : ""}
                           </p>
+                          {(t.tags ?? []).length > 0 ? (
+                            <div className="flex flex-wrap gap-1 mt-1">
+                              {(t.tags ?? []).map((tg) => (
+                                <button
+                                  key={tg}
+                                  type="button"
+                                  onClick={() => setTagFilter(tg)}
+                                  className="rounded-full bg-accent/70 px-1.5 py-0.5 text-[10px] text-accent-foreground hover:bg-accent cursor-pointer"
+                                >
+                                  #{tg}
+                                </button>
+                              ))}
+                            </div>
+                          ) : null}
                         </TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {t.source_name ?? "—"} → {t.destination_name ?? "—"}
@@ -247,17 +329,31 @@ export function TimelineClient({
                             {t.status}
                           </Badge>
                         </TableCell>
-                        <TableCell className="text-right">
-                          {canReverse && t.status === "completed" && t.tx_type !== "reversal" ? (
+                        <TableCell className="text-right whitespace-nowrap">
+                          <div className="inline-flex items-center gap-0.5">
                             <Button
                               size="sm"
                               variant="ghost"
-                              onClick={() => setRevTx(t)}
-                              title="Reverse transaction"
+                              className="h-8 px-2 gap-1"
+                              onClick={() => setDiscussTx(t)}
+                              title="Comments & tags"
                             >
-                              <RotateCcw className="h-3.5 w-3.5" />
+                              <MessageSquare className="h-3.5 w-3.5" />
+                              {(t.comment_count ?? 0) > 0 ? (
+                                <span className="text-[10px] tabular-nums">{t.comment_count}</span>
+                              ) : null}
                             </Button>
-                          ) : null}
+                            {canReverse && t.status === "completed" && t.tx_type !== "reversal" ? (
+                              <Button
+                                size="sm"
+                                variant="ghost"
+                                onClick={() => setRevTx(t)}
+                                title="Reverse transaction"
+                              >
+                                <RotateCcw className="h-3.5 w-3.5" />
+                              </Button>
+                            ) : null}
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))
@@ -313,6 +409,63 @@ export function TimelineClient({
           </Card>
         </TabsContent>
       </Tabs>
+
+      {/* Comments & Tags Modal */}
+      <Dialog open={Boolean(discussTx)} onOpenChange={(o) => !o && setDiscussTx(null)}>
+        <DialogContent className="max-w-lg">
+          <DialogHeader>
+            <DialogTitle>{discussTx?.description}</DialogTitle>
+            <DialogDescription>
+              {discussTx ? `${formatMoney(discussTx.amount, discussTx.currency)} · ${formatDateTime(discussTx.occurred_at)}` : ""}
+            </DialogDescription>
+          </DialogHeader>
+          {discussTx ? (
+            <div className="space-y-4">
+              <div className="space-y-2 rounded-lg border border-border bg-secondary/25 p-3">
+                <p className="flex items-center gap-1.5 text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                  <Tag className="h-3.5 w-3.5" />
+                  Tags
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {(discussTx.tags ?? []).map((tg) => (
+                    <Badge key={tg} variant="secondary" className="gap-1">
+                      #{tg}
+                      <button
+                        type="button"
+                        onClick={() => void handleRemoveTag(discussTx.id, tg)}
+                        className="hover:text-destructive cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                  {(discussTx.tags ?? []).length === 0 ? (
+                    <span className="text-xs text-muted-foreground">No tags yet.</span>
+                  ) : null}
+                </div>
+                {userId ? (
+                  <form onSubmit={handleAddTag} className="flex gap-2">
+                    <Input
+                      value={newTagText}
+                      onChange={(e) => setNewTagText(e.target.value)}
+                      placeholder="Add tag (e.g. zanzibar-trip)"
+                      className="h-8 text-xs"
+                    />
+                    <Button type="submit" size="sm" variant="outline" className="h-8" disabled={tagBusy || !newTagText.trim()}>
+                      Add
+                    </Button>
+                  </form>
+                ) : null}
+              </div>
+
+              <TransactionComments
+                householdId={householdId}
+                transactionId={discussTx.id}
+              />
+            </div>
+          ) : null}
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={Boolean(revTx)} onOpenChange={(o) => !o && setRevTx(null)}>
         <DialogContent>

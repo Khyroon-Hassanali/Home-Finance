@@ -817,4 +817,122 @@ export class FinancialEngine {
     if (error) throw new Error(error.message);
     return (txId as string | null) ?? null;
   }
+
+  async recordSplitExpense(input: {
+    householdId: string;
+    currency: string;
+    description: string;
+    splits: Array<{
+      envelope_id?: string | null;
+      source_ledger_account_id?: string | null;
+      amount: number;
+      category?: string | null;
+      notes?: string | null;
+    }>;
+    merchantName?: string | null;
+    paymentMethod?: string;
+    occurredAt?: string;
+    receiptPath?: string | null;
+    tags?: string[];
+    icon?: string | null;
+    feeAmount?: number;
+    feeLedgerAccountId?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      currency: currencySchema,
+      description: z.string().trim().min(2).max(240),
+      splits: z
+        .array(
+          z.object({
+            envelope_id: z.string().uuid().nullable().optional(),
+            source_ledger_account_id: z.string().uuid().nullable().optional(),
+            amount: positiveAmountSchema,
+            category: z.string().max(80).nullable().optional(),
+            notes: z.string().max(240).nullable().optional(),
+          })
+        )
+        .min(2, "A split expense requires at least 2 lines"),
+      merchantName: z.string().max(120).nullable().optional(),
+      paymentMethod: z.string().max(40).default("cash"),
+      occurredAt: z.string().optional(),
+      receiptPath: z.string().max(500).nullable().optional(),
+      tags: z.array(z.string().max(40)).default([]),
+      icon: z.string().max(40).nullable().optional(),
+      feeAmount: nonNegativeAmountSchema.default(0),
+      feeLedgerAccountId: z.string().uuid().nullable().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: expenseId, error } = await this.client.rpc("rpc_record_split_expense", {
+      p_household_id: data.householdId,
+      p_currency: data.currency,
+      p_description: data.description,
+      p_splits: data.splits,
+      p_merchant_name: data.merchantName || null,
+      p_payment_method: data.paymentMethod,
+      p_occurred_at: data.occurredAt ?? new Date().toISOString(),
+      p_receipt_path: data.receiptPath ?? null,
+      p_tags: data.tags,
+      p_icon: data.icon ?? null,
+      p_fee_amount: data.feeAmount,
+      p_fee_ledger_account_id: data.feeLedgerAccountId ?? null,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("split"),
+    });
+    if (error) throw new Error(error.message);
+    return expenseId as string;
+  }
+
+  async payRecurringBill(input: {
+    householdId: string;
+    billId: string;
+    actualAmount?: number | null;
+    feeAmount?: number;
+    paidAt?: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      billId: z.string().uuid(),
+      actualAmount: positiveAmountSchema.nullable().optional(),
+      feeAmount: nonNegativeAmountSchema.default(0),
+      paidAt: z.string().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: expenseId, error } = await this.client.rpc("rpc_pay_recurring_bill", {
+      p_household_id: data.householdId,
+      p_bill_id: data.billId,
+      p_actual_amount: data.actualAmount ?? null,
+      p_fee_amount: data.feeAmount,
+      p_paid_at: data.paidAt ?? new Date().toISOString(),
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("bill"),
+    });
+    if (error) throw new Error(error.message);
+    return expenseId as string;
+  }
+
+  async addTransactionComment(input: {
+    householdId: string;
+    transactionId: string;
+    body: string;
+    mentionedUserIds?: string[];
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      transactionId: z.string().uuid(),
+      body: z.string().trim().min(1).max(1000),
+      mentionedUserIds: z.array(z.string().uuid()).default([]),
+    });
+    const data = schema.parse(input);
+    const { data: commentId, error } = await this.client.rpc("rpc_add_transaction_comment", {
+      p_household_id: data.householdId,
+      p_transaction_id: data.transactionId,
+      p_body: data.body,
+      p_mentioned_user_ids: data.mentionedUserIds,
+    });
+    if (error) throw new Error(error.message);
+    return commentId as string;
+  }
 }

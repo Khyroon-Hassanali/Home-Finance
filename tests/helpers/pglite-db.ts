@@ -23,6 +23,7 @@ const MIGRATION_FILES = [
   "0018_billing_invoices_and_grace_period.sql",
   "0019_comprehensive_workspace_upgrade.sql",
   "0020_allocations_icons_opening_and_names.sql",
+  "0021_splits_bills_comments_tags.sql",
 ];
 
 export interface TestDb {

@@ -47,6 +47,12 @@ export const HIDEABLE_SECTIONS: Array<{
     description: "Hide Expenses page from other users and admins.",
   },
   {
+    key: "bills",
+    href: "/bills",
+    label: "Recurring Bills",
+    description: "Hide Recurring Bills & Subscriptions calendar.",
+  },
+  {
     key: "requests",
     href: "/requests",
     label: "Money Requests",

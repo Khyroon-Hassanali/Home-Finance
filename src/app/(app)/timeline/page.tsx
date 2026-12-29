@@ -56,41 +56,77 @@ export default async function TimelinePage() {
 
   // Resolve real destination envelope names for multi-envelope allocations
   const rawTxs = txRes.data ?? [];
+  const allTxIds = rawTxs.map((t) => t.id as string);
   const multiDestIds = rawTxs
     .filter((t) => t.tx_type === "envelope_allocation" && !t.destination_ledger_account_id)
     .map((t) => t.id as string);
 
   const allocDestLabels = new Map<string, string>();
-  if (multiDestIds.length > 0) {
-    const { data: allocEntries } = await supabase
-      .from("ledger_entries")
-      .select("transaction_id, ledger_account_id")
-      .eq("household_id", hid)
-      .eq("direction", "debit")
-      .in("transaction_id", multiDestIds);
+  const tagsByTx = new Map<string, string[]>();
+  const commentCounts = new Map<string, number>();
 
-    const namesByTx = new Map<string, string[]>();
-    for (const e of allocEntries ?? []) {
-      const txId = String(e.transaction_id);
-      const label = accNameMap.get(String(e.ledger_account_id)) ?? "Envelope";
-      const cleanLabel = label.replace(/\s+Envelope$/i, "");
-      const arr = namesByTx.get(txId) ?? [];
-      if (!arr.includes(cleanLabel)) arr.push(cleanLabel);
-      namesByTx.set(txId, arr);
-    }
-
-    for (const [txId, names] of namesByTx.entries()) {
-      if (names.length <= 2) {
-        allocDestLabels.set(txId, names.join(", "));
-      } else {
-        allocDestLabels.set(txId, `${names.slice(0, 2).join(", ")} + ${names.length - 2} more`);
-      }
-    }
-  }
+  await Promise.all([
+    multiDestIds.length > 0
+      ? supabase
+          .from("ledger_entries")
+          .select("transaction_id, ledger_account_id")
+          .eq("household_id", hid)
+          .eq("direction", "debit")
+          .in("transaction_id", multiDestIds)
+          .then(({ data: allocEntries }) => {
+            const namesByTx = new Map<string, string[]>();
+            for (const e of allocEntries ?? []) {
+              const txId = String(e.transaction_id);
+              const label = accNameMap.get(String(e.ledger_account_id)) ?? "Envelope";
+              const cleanLabel = label.replace(/\s+Envelope$/i, "");
+              const arr = namesByTx.get(txId) ?? [];
+              if (!arr.includes(cleanLabel)) arr.push(cleanLabel);
+              namesByTx.set(txId, arr);
+            }
+            for (const [txId, names] of namesByTx.entries()) {
+              allocDestLabels.set(
+                txId,
+                names.length <= 2
+                  ? names.join(", ")
+                  : `${names.slice(0, 2).join(", ")} + ${names.length - 2} more`
+              );
+            }
+          })
+      : Promise.resolve(),
+    allTxIds.length > 0
+      ? supabase
+          .from("transaction_tags")
+          .select("transaction_id, tag")
+          .eq("household_id", hid)
+          .in("transaction_id", allTxIds)
+          .then(({ data: tagRows }) => {
+            for (const r of tagRows ?? []) {
+              const txId = String(r.transaction_id);
+              const list = tagsByTx.get(txId) ?? [];
+              list.push(String(r.tag));
+              tagsByTx.set(txId, list);
+            }
+          })
+      : Promise.resolve(),
+    allTxIds.length > 0
+      ? supabase
+          .from("transaction_comments")
+          .select("transaction_id")
+          .eq("household_id", hid)
+          .in("transaction_id", allTxIds)
+          .then(({ data: cRows }) => {
+            for (const r of cRows ?? []) {
+              const txId = String(r.transaction_id);
+              commentCounts.set(txId, (commentCounts.get(txId) ?? 0) + 1);
+            }
+          })
+      : Promise.resolve(),
+  ]);
 
   return (
     <TimelineClient
       householdId={hid}
+      userId={ctx.user.id}
       baseCurrency={ctx.household.base_currency}
       liveRatesToBase={liveFx.ratesToBase}
       canReverse={canPerform(ctx.membership, "reverse_transaction")}
@@ -111,6 +147,8 @@ export default async function TimelinePage() {
         initiated_by: t.initiated_by as string,
         description: t.description as string,
         occurred_at: t.occurred_at as string,
+        tags: tagsByTx.get(t.id as string) ?? [],
+        comment_count: commentCounts.get(t.id as string) ?? 0,
       }))}
       auditLogs={(auditRes.data ?? []).map((a) => ({
         id: a.id as string,

@@ -274,3 +274,88 @@ export function evaluatePeriodPoolFunding(
     isSufficient: available.greaterThanOrEqualTo(remainingToAllocate),
   };
 }
+
+export interface SmartAllocationEnvelope {
+  id: string;
+  name: string;
+  priority: "essential" | "important" | "optional";
+  monthlyTarget: string | number;
+  allocatedThisPeriod: string | number;
+}
+
+export type SmartAllocationMode = "remaining" | "priority" | "last_period";
+
+const PRIORITY_RANK: Record<SmartAllocationEnvelope["priority"], number> = {
+  essential: 0,
+  important: 1,
+  optional: 2,
+};
+
+/**
+ * Pure smart auto-fill calculator for allocating the Monthly Cash Pool
+ * without ever exceeding the available cash in the pool.
+ */
+export function computeSmartAllocation(
+  poolAvailable: string | number,
+  envelopes: ReadonlyArray<SmartAllocationEnvelope>,
+  mode: SmartAllocationMode,
+  lastPeriodAmounts: Record<string, number>,
+  currency: string
+): Record<string, string> {
+  let left = roundForCurrency(Decimal.max(0, toDecimal(poolAvailable)), currency);
+  const out: Record<string, string> = {};
+
+  const ordered = [...envelopes];
+  if (mode === "priority" || mode === "remaining") {
+    ordered.sort((a, b) => {
+      const diff = PRIORITY_RANK[a.priority] - PRIORITY_RANK[b.priority];
+      return diff !== 0 ? diff : a.name.localeCompare(b.name);
+    });
+  }
+
+  for (const env of ordered) {
+    if (left.lessThanOrEqualTo(0)) break;
+    const desired =
+      mode === "last_period"
+        ? Decimal.max(0, toDecimal(lastPeriodAmounts[env.id] ?? 0))
+        : Decimal.max(0, toDecimal(env.monthlyTarget).minus(toDecimal(env.allocatedThisPeriod)));
+    if (desired.lessThanOrEqualTo(0)) continue;
+
+    const grant = roundForCurrency(Decimal.min(desired, left), currency);
+    if (grant.greaterThan(0)) {
+      out[env.id] = String(grant.toNumber());
+      left = left.minus(grant);
+    }
+  }
+
+  return out;
+}
+
+export type BillFrequency =
+  | "weekly"
+  | "biweekly"
+  | "monthly"
+  | "quarterly"
+  | "semiannual"
+  | "yearly";
+
+export function normalizeBillMonthlyAmount(
+  amount: string | number,
+  frequency: BillFrequency
+): number {
+  const amt = toDecimal(amount);
+  switch (frequency) {
+    case "weekly":
+      return amt.times(52).dividedBy(12).toNumber();
+    case "biweekly":
+      return amt.times(26).dividedBy(12).toNumber();
+    case "monthly":
+      return amt.toNumber();
+    case "quarterly":
+      return amt.dividedBy(3).toNumber();
+    case "semiannual":
+      return amt.dividedBy(6).toNumber();
+    case "yearly":
+      return amt.dividedBy(12).toNumber();
+  }
+}

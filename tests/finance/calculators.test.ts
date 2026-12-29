@@ -6,9 +6,11 @@ import {
 } from "@/lib/finance/money";
 import {
   calculateScheduledFunding,
+  computeSmartAllocation,
   evaluatePeriodPoolFunding,
   evaluatePeriodRollover,
   evaluatePoolFunding,
+  normalizeBillMonthlyAmount,
 } from "@/lib/finance/calculators";
 
 describe("Money & Multi-Currency Helpers", () => {
@@ -145,5 +147,29 @@ describe("Scheduled Funding & Rollover Calculators", () => {
     expect(partiallyFunded.remainingToAllocate.toNumber()).toBe(80000);
     expect(partiallyFunded.shortfall.toNumber()).toBe(30000);
     expect(partiallyFunded.isSufficient).toBe(false);
+  });
+
+  it("auto-fills allocations prioritizing Essential envelopes without exceeding pool", () => {
+    const filled = computeSmartAllocation(
+      250000,
+      [
+        { id: "opt", name: "Fun", priority: "optional", monthlyTarget: 100000, allocatedThisPeriod: 0 },
+        { id: "ess", name: "Rent", priority: "essential", monthlyTarget: 200000, allocatedThisPeriod: 0 },
+        { id: "imp", name: "WiFi", priority: "important", monthlyTarget: 100000, allocatedThisPeriod: 0 },
+      ],
+      "priority",
+      {},
+      "TZS"
+    );
+    expect(filled.ess).toBe("200000");
+    expect(filled.imp).toBe("50000");
+    expect(filled.opt).toBeUndefined();
+  });
+
+  it("normalizes recurring bill frequencies into monthly fixed burn", () => {
+    expect(normalizeBillMonthlyAmount(1200000, "yearly")).toBe(100000);
+    expect(normalizeBillMonthlyAmount(300000, "quarterly")).toBe(100000);
+    expect(normalizeBillMonthlyAmount(60000, "monthly")).toBe(60000);
+    expect(Math.round(normalizeBillMonthlyAmount(10000, "weekly"))).toBe(43333);
   });
 });

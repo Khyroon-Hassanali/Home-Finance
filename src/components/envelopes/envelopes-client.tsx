@@ -49,8 +49,10 @@ import { FinancialEngine } from "@/lib/finance/engine";
 import { FIAT_CURRENCY_CODES, CURRENCIES, formatMoney, toDecimal } from "@/lib/finance/money";
 import {
   calculateScheduledFunding,
+  computeSmartAllocation,
   evaluatePeriodPoolFunding,
   evaluatePeriodRollover,
+  type SmartAllocationMode,
 } from "@/lib/finance/calculators";
 import type {
   EnvelopePriority,
@@ -132,6 +134,7 @@ interface EnvelopesClientProps {
   cashPools: CashPoolItem[];
   envelopes: EnvelopeListItem[];
   recentAllocations?: RecentAllocationItem[];
+  lastPeriodAllocations?: Record<string, number>;
 }
 
 const PRIORITY_BADGE: Record<EnvelopePriority, { variant: "destructive" | "warning" | "secondary"; label: string }> = {
@@ -153,6 +156,7 @@ export function EnvelopesClient({
   cashPools,
   envelopes,
   recentAllocations = [],
+  lastPeriodAllocations = {},
 }: EnvelopesClientProps) {
   const router = useRouter();
   const [filterType, setFilterType] = useState<"all" | EnvelopeType>("all");
@@ -261,14 +265,48 @@ export function EnvelopesClient({
   const allocOverPool = allocTotal.greaterThan(allocPoolAvailable);
 
   function openAllocateDialog() {
-    const initial: Record<string, string> = {};
-    for (const env of envelopes) {
-      const remaining = Math.max(0, Number(env.monthly_target) - Number(env.allocated_this_period));
-      if (remaining > 0) initial[env.id] = String(remaining);
-    }
+    const initial = computeSmartAllocation(
+      poolBalance,
+      envelopes
+        .filter((e) => e.currency === baseCurrency)
+        .map((e) => ({
+          id: e.id,
+          name: e.name,
+          priority: e.priority,
+          monthlyTarget: e.monthly_target,
+          allocatedThisPeriod: e.allocated_this_period,
+        })),
+      "remaining",
+      lastPeriodAllocations,
+      baseCurrency
+    );
     setAllocAmounts(initial);
     setAllocCurrency(baseCurrency);
     setAllocOpen(true);
+  }
+
+  function applyAutoFill(mode: SmartAllocationMode) {
+    const filled = computeSmartAllocation(
+      selectedPool?.balance ?? "0",
+      allocEnvelopesForCcy.map((e) => ({
+        id: e.id,
+        name: e.name,
+        priority: e.priority,
+        monthlyTarget: e.monthly_target,
+        allocatedThisPeriod: e.allocated_this_period,
+      })),
+      mode,
+      lastPeriodAllocations,
+      allocCurrency
+    );
+    setAllocAmounts(filled);
+    toast.success(
+      mode === "priority"
+        ? "Auto-filled Essential envelopes first"
+        : mode === "last_period"
+          ? "Copied last month's allocation (capped to pool)"
+          : "Auto-filled remaining targets"
+    );
   }
 
   async function handleCreateEnvelope(e: React.FormEvent) {
@@ -1032,6 +1070,29 @@ export function EnvelopesClient({
             <div className="flex items-center justify-between">
               <Label htmlFor="earlySwitch">Early salary allocation for next period?</Label>
               <Switch id="earlySwitch" checked={isEarlyAlloc} onCheckedChange={setIsEarlyAlloc} />
+            </div>
+
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-[11px] text-muted-foreground mr-1">Auto-Fill:</span>
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => applyAutoFill("remaining")}>
+                Fill Remaining
+              </Button>
+              <Button type="button" size="sm" variant="outline" className="h-7 px-2 text-[11px]" onClick={() => applyAutoFill("priority")}>
+                Essential First
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="h-7 px-2 text-[11px]"
+                disabled={Object.keys(lastPeriodAllocations).length === 0}
+                onClick={() => applyAutoFill("last_period")}
+              >
+                Copy Last Month
+              </Button>
+              <Button type="button" size="sm" variant="ghost" className="h-7 px-2 text-[11px]" onClick={() => setAllocAmounts({})}>
+                Clear
+              </Button>
             </div>
 
             <div className="space-y-2 max-h-64 overflow-y-auto pr-1">

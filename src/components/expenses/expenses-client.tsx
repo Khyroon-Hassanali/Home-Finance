@@ -12,6 +12,9 @@ import {
   Receipt,
   RefreshCw,
   Search,
+  Split,
+  Tag,
+  Trash2,
 } from "lucide-react";
 import {
   deletePendingExpense,
@@ -68,6 +71,10 @@ export interface ExpenseListItem {
   description: string;
   receipt_path: string | null;
   is_wrong_envelope: boolean;
+  is_split?: boolean;
+  split_count?: number;
+  tags?: string[];
+  transaction_id?: string | null;
   occurred_at: string;
 }
 
@@ -119,12 +126,21 @@ export function ExpensesClient({
   const [busy, setBusy] = useState(false);
   const [search, setSearch] = useState("");
   const [filterEnv, setFilterEnv] = useState("all");
+  const [filterTag, setFilterTag] = useState<string | null>(null);
 
   // Entry dialog
   const [open, setOpen] = useState(Boolean(initialMissionId));
-  const [sourceMode, setSourceMode] = useState<"envelope" | "mission" | "account" | "foreign">(
+  const [sourceMode, setSourceMode] = useState<"envelope" | "mission" | "account" | "foreign" | "split">(
     initialMissionId ? "mission" : "envelope"
   );
+  const [tagsInput, setTagsInput] = useState("");
+  const [splitLines, setSplitLines] = useState<
+    Array<{ targetType: "envelope" | "account"; targetId: string; amount: string; notes: string }>
+  >(() => [
+    { targetType: envelopes.length > 0 ? "envelope" : "account", targetId: envelopes[0]?.id ?? accounts[0]?.ledger_account_id ?? "", amount: "", notes: "" },
+    { targetType: envelopes.length > 1 ? "envelope" : "account", targetId: envelopes[1]?.id ?? accounts[0]?.ledger_account_id ?? "", amount: "", notes: "" },
+  ]);
+  const [splitCurrency, setSplitCurrency] = useState(baseCurrency);
   const [foreignCurrency, setForeignCurrency] = useState(
     (declaredCurrencies ?? []).find((c) => c !== baseCurrency) ?? baseCurrency
   );
@@ -136,6 +152,7 @@ export function ExpensesClient({
   const [editDesc, setEditDesc] = useState("");
   const [editMerchant, setEditMerchant] = useState("");
   const [editCategory, setEditCategory] = useState("");
+  const [editTags, setEditTags] = useState("");
   const [editMethod, setEditMethod] = useState("cash");
   const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
   const selectedStmtExp = expenses.find((e) => e.id === stmtExpId) ?? null;
@@ -211,13 +228,32 @@ export function ExpensesClient({
   const selectedAccount = accounts.find((a) => a.ledger_account_id === sourceAccountId);
 
   const effectiveCurrency =
-    sourceMode === "mission"
-      ? selectedMission?.currency ?? baseCurrency
-      : sourceMode === "account"
-        ? selectedAccount?.currency ?? baseCurrency
-        : sourceMode === "foreign"
-          ? foreignCurrency
-          : selectedEnv?.currency ?? baseCurrency;
+    sourceMode === "split"
+      ? splitCurrency
+      : sourceMode === "mission"
+        ? selectedMission?.currency ?? baseCurrency
+        : sourceMode === "account"
+          ? selectedAccount?.currency ?? baseCurrency
+          : sourceMode === "foreign"
+            ? foreignCurrency
+            : selectedEnv?.currency ?? baseCurrency;
+
+  const splitTotal = splitLines.reduce((sum, line) => sum + (Number(line.amount) || 0), 0);
+
+  const allTags = useMemo(
+    () => Array.from(new Set(expenses.flatMap((e) => e.tags ?? []))).sort(),
+    [expenses]
+  );
+
+  const parseTags = (raw: string): string[] =>
+    Array.from(
+      new Set(
+        raw
+          .split(/[,\s]+/)
+          .map((t) => t.trim().toLowerCase().replace(/^#+/, ""))
+          .filter(Boolean)
+      )
+    );
 
   const amountPreview = formatBaseEquivalent(
     amount || 0,
@@ -237,14 +273,25 @@ export function ExpensesClient({
     return expenses.filter((e) => {
       if (filterEnv === "__none__" && e.envelope_id !== null) return false;
       if (filterEnv !== "all" && filterEnv !== "__none__" && e.envelope_id !== filterEnv) return false;
+      if (filterTag && !(e.tags ?? []).includes(filterTag)) return false;
       if (search.trim()) {
         const q = search.toLowerCase();
-        const hay = `${e.description} ${e.merchant_name ?? ""} ${e.envelope_name ?? ""} ${e.source_account_name ?? ""}`.toLowerCase();
+        const hay = `${e.description} ${e.merchant_name ?? ""} ${e.envelope_name ?? ""} ${e.source_account_name ?? ""} ${(e.tags ?? []).join(" ")}`.toLowerCase();
         if (!hay.includes(q)) return false;
       }
       return true;
     });
-  }, [expenses, filterEnv, search]);
+  }, [expenses, filterEnv, filterTag, search]);
+
+  const activeTagTotalBase = useMemo(() => {
+    if (!filterTag) return 0;
+    return filteredExpenses.reduce((s, e) => {
+      const rate = e.currency.toUpperCase() === baseCurrency.toUpperCase()
+        ? 1
+        : liveRatesToBase[e.currency.toUpperCase()] ?? 0;
+      return s + Number(e.amount) * rate;
+    }, 0);
+  }, [filterTag, filteredExpenses, baseCurrency, liveRatesToBase]);
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -306,12 +353,65 @@ export function ExpensesClient({
         }
       }
 
+      const parsedTags = parseTags(tagsInput);
+      const engine = new FinancialEngine(supabase);
+
+      if (sourceMode === "split") {
+        const validSplits = splitLines
+          .filter((l) => l.targetId && Number(l.amount) > 0)
+          .map((l) => ({
+            envelope_id: l.targetType === "envelope" ? l.targetId : null,
+            source_ledger_account_id: l.targetType === "account" ? l.targetId : null,
+            amount: Number(l.amount),
+            notes: l.notes.trim() || null,
+          }));
+        if (validSplits.length < 2) {
+          toast.error("Add at least 2 valid split lines with positive amounts.");
+          setBusy(false);
+          return;
+        }
+        const splitExpenseId = await engine.recordSplitExpense({
+          householdId,
+          currency: splitCurrency,
+          description: description.trim() || "Split expense",
+          splits: validSplits,
+          merchantName: merchantName || null,
+          paymentMethod,
+          receiptPath,
+          tags: parsedTags,
+          icon: expIcon !== "receipt" ? expIcon : null,
+          feeAmount: Number(feeAmount || 0),
+        });
+        if (receiptPath && uploadedMeta) {
+          await supabase.from("attachments").insert({
+            household_id: householdId,
+            entity_type: "expense",
+            entity_id: splitExpenseId,
+            storage_path: receiptPath,
+            file_name: uploadedMeta.fileName,
+            mime_type: uploadedMeta.mimeType,
+            size_bytes: uploadedMeta.sizeBytes,
+            uploaded_by: userId,
+          });
+        }
+        toast.success(`Split expense saved across ${validSplits.length} lines`);
+        setOpen(false);
+        setAmount("");
+        setDescription("");
+        setMerchantName("");
+        setCategory("");
+        setTagsInput("");
+        setFeeAmount(requireBankCharges ? "" : "0");
+        setReceiptFile(null);
+        router.refresh();
+        return;
+      }
+
       if (sourceMode === "account" && requireBankCharges && feeAmount.trim() === "") {
         toast.error("Enter bank charges (use 0 if no fee applies).");
         setBusy(false);
         return;
       }
-      const engine = new FinancialEngine(supabase);
       const expenseId = await engine.recordExpense({
         householdId,
         envelopeId: normalizedEnvelopeId,
@@ -334,8 +434,28 @@ export function ExpensesClient({
             : 0,
       });
 
-      if (expIcon && expIcon !== "receipt") {
-        await supabase.from("expenses").update({ icon: expIcon }).eq("id", expenseId);
+      const patch: Record<string, unknown> = {};
+      if (expIcon && expIcon !== "receipt") patch.icon = expIcon;
+      if (parsedTags.length > 0) patch.tags = parsedTags;
+      if (Object.keys(patch).length > 0) {
+        await supabase.from("expenses").update(patch).eq("id", expenseId);
+      }
+      if (parsedTags.length > 0) {
+        const { data: expRow } = await supabase
+          .from("expenses")
+          .select("transaction_id")
+          .eq("id", expenseId)
+          .maybeSingle();
+        if (expRow?.transaction_id) {
+          await supabase.from("transaction_tags").insert(
+            parsedTags.map((tag) => ({
+              household_id: householdId,
+              transaction_id: expRow.transaction_id,
+              tag,
+              created_by: userId,
+            }))
+          );
+        }
       }
 
       if (receiptPath && uploadedMeta) {
@@ -361,6 +481,7 @@ export function ExpensesClient({
       setDescription("");
       setMerchantName("");
       setCategory("");
+      setTagsInput("");
       setFeeAmount(requireBankCharges ? "" : "0");
       setReceiptFile(null);
       router.refresh();
@@ -376,6 +497,7 @@ export function ExpensesClient({
     setEditDesc(selectedStmtExp.description);
     setEditMerchant(selectedStmtExp.merchant_name ?? "");
     setEditCategory(selectedStmtExp.category ?? "");
+    setEditTags((selectedStmtExp.tags ?? []).join(", "));
     setEditMethod(selectedStmtExp.payment_method);
     setEditOpen(true);
   }
@@ -385,16 +507,35 @@ export function ExpensesClient({
     if (!selectedStmtExp) return;
     setBusy(true);
     try {
-      const { error } = await createClient()
+      const nextTags = parseTags(editTags);
+      const supabase = createClient();
+      const { error } = await supabase
         .from("expenses")
         .update({
           description: editDesc.trim(),
           merchant_name: editMerchant.trim() || null,
           category: editCategory.trim() || null,
+          tags: nextTags,
           payment_method: editMethod,
         })
         .eq("id", selectedStmtExp.id);
       if (error) throw new Error(error.message);
+      if (selectedStmtExp.transaction_id) {
+        await supabase
+          .from("transaction_tags")
+          .delete()
+          .eq("transaction_id", selectedStmtExp.transaction_id);
+        if (nextTags.length > 0) {
+          await supabase.from("transaction_tags").insert(
+            nextTags.map((tag) => ({
+              household_id: householdId,
+              transaction_id: selectedStmtExp.transaction_id!,
+              tag,
+              created_by: userId,
+            }))
+          );
+        }
+      }
       toast.success("Expense details updated");
       setEditOpen(false);
       setStmtRefreshKey((k) => k + 1);
@@ -456,7 +597,7 @@ export function ExpensesClient({
                   <Select
                     value={sourceMode}
                     onValueChange={(v) => {
-                      const next = v as "envelope" | "mission" | "account" | "foreign";
+                      const next = v as "envelope" | "mission" | "account" | "foreign" | "split";
                       setSourceMode(next);
                       if (next === "account") {
                         setEnvelopeId("__none__");
@@ -469,6 +610,9 @@ export function ExpensesClient({
                     <SelectContent>
                       <SelectItem value="envelope" disabled={envelopes.length === 0}>
                         Direct from Envelope
+                      </SelectItem>
+                      <SelectItem value="split" disabled={envelopes.length + accounts.length < 2}>
+                        Split Across Multiple Envelopes / Accounts
                       </SelectItem>
                       <SelectItem value="mission" disabled={openMissions.length === 0}>
                         From Active Spending Mission ({openMissions.length})
@@ -534,7 +678,117 @@ export function ExpensesClient({
                   </div>
                 ) : null}
 
-                {sourceMode !== "foreign" ? (
+                {sourceMode === "split" ? (
+                  <div className="space-y-3 rounded-lg border border-border bg-secondary/25 p-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <Label className="text-xs font-semibold flex items-center gap-1.5">
+                        <Split className="h-3.5 w-3.5 text-primary" />
+                        Split Lines ({splitCurrency})
+                      </Label>
+                      <Select value={splitCurrency} onValueChange={setSplitCurrency}>
+                        <SelectTrigger className="w-24 h-7 text-xs"><SelectValue /></SelectTrigger>
+                        <SelectContent>
+                          {(declaredCurrencies ?? [baseCurrency]).map((c) => (
+                            <SelectItem key={c} value={c}>{c}</SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </div>
+                    {splitLines.map((line, idx) => (
+                      <div key={idx} className="grid grid-cols-12 gap-2 items-center">
+                        <Select
+                          value={line.targetType}
+                          onValueChange={(v) => {
+                            const t = v as "envelope" | "account";
+                            const defaultId =
+                              t === "envelope"
+                                ? envelopes.find((e) => e.currency === splitCurrency)?.id ?? ""
+                                : accounts.find((a) => a.currency === splitCurrency)?.ledger_account_id ?? "";
+                            setSplitLines((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, targetType: t, targetId: defaultId } : row))
+                            );
+                          }}
+                        >
+                          <SelectTrigger className="col-span-3 h-8 text-xs"><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="envelope">Env</SelectItem>
+                            <SelectItem value="account">Acct</SelectItem>
+                          </SelectContent>
+                        </Select>
+                        <Select
+                          value={line.targetId}
+                          onValueChange={(v) =>
+                            setSplitLines((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, targetId: v } : row))
+                            )
+                          }
+                        >
+                          <SelectTrigger className="col-span-5 h-8 text-xs"><SelectValue placeholder="Choose" /></SelectTrigger>
+                          <SelectContent>
+                            {(line.targetType === "envelope"
+                              ? envelopes.filter((e) => e.currency === splitCurrency)
+                              : accounts.filter((a) => a.currency === splitCurrency)
+                            ).map((item) => {
+                              const val =
+                                "id" in item ? item.id : item.ledger_account_id;
+                              return (
+                                <SelectItem key={val} value={val}>
+                                  {item.name}
+                                </SelectItem>
+                              );
+                            })}
+                          </SelectContent>
+                        </Select>
+                        <Input
+                          type="number"
+                          step="any"
+                          min="0.01"
+                          placeholder="Amt"
+                          className="col-span-3 h-8 text-xs tabular-nums"
+                          value={line.amount}
+                          onChange={(e) =>
+                            setSplitLines((prev) =>
+                              prev.map((row, i) => (i === idx ? { ...row, amount: e.target.value } : row))
+                            )
+                          }
+                        />
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="icon"
+                          className="col-span-1 h-8 w-8 text-destructive"
+                          disabled={splitLines.length <= 2}
+                          onClick={() =>
+                            setSplitLines((prev) => prev.filter((_, i) => i !== idx))
+                          }
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
+                    ))}
+                    <div className="flex items-center justify-between pt-1 border-t border-border text-xs">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="h-7 px-2 text-xs"
+                        onClick={() =>
+                          setSplitLines((prev) => [
+                            ...prev,
+                            { targetType: envelopes.length > 0 ? "envelope" : "account", targetId: envelopes[0]?.id ?? accounts[0]?.ledger_account_id ?? "", amount: "", notes: "" },
+                          ])
+                        }
+                      >
+                        <Plus className="h-3 w-3" /> Add Line
+                      </Button>
+                      <span className="font-bold tabular-nums">
+                        Total: {formatMoney(splitTotal, splitCurrency)}
+                      </span>
+                    </div>
+                  </div>
+                ) : null}
+
+                {sourceMode !== "foreign" && sourceMode !== "split" ? (
                   <div className="space-y-1.5">
                     <Label>
                       {sourceMode === "account"
@@ -576,15 +830,22 @@ export function ExpensesClient({
                 ) : null}
 
                 <div className="grid grid-cols-2 gap-3">
-                  <div className="space-y-1.5">
-                    <Label>Amount ({effectiveCurrency})</Label>
-                    <Input type="number" step="any" min="0" required value={amount} onChange={(e) => setAmount(e.target.value)} />
-                    {amountPreview && Number(amount) > 0 ? (
-                      <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
-                        ≈ {amountPreview.convertedLabel} ({amountPreview.rateLabel})
-                      </p>
-                    ) : null}
-                  </div>
+                  {sourceMode !== "split" ? (
+                    <div className="space-y-1.5">
+                      <Label>Amount ({effectiveCurrency})</Label>
+                      <Input type="number" step="any" min="0" required value={amount} onChange={(e) => setAmount(e.target.value)} />
+                      {amountPreview && Number(amount) > 0 ? (
+                        <p className="font-handwriting text-[11px] text-muted-foreground tabular-nums">
+                          ≈ {amountPreview.convertedLabel} ({amountPreview.rateLabel})
+                        </p>
+                      ) : null}
+                    </div>
+                  ) : (
+                    <div className="space-y-1.5">
+                      <Label>Bank Charges (opt.)</Label>
+                      <Input type="number" step="any" min="0" value={feeAmount} onChange={(e) => setFeeAmount(e.target.value)} placeholder="0" />
+                    </div>
+                  )}
                   <div className="space-y-1.5">
                     <Label>Payment method</Label>
                     <Select value={paymentMethod} onValueChange={setPaymentMethod}>
@@ -663,6 +924,18 @@ export function ExpensesClient({
                 </div>
 
                 <div className="space-y-1.5">
+                  <Label className="flex items-center gap-1.5">
+                    <Tag className="h-3.5 w-3.5 text-muted-foreground" />
+                    Tags (optional, comma separated)
+                  </Label>
+                  <Input
+                    placeholder="e.g. zanzibar-trip, eid-2026, work-reimbursable"
+                    value={tagsInput}
+                    onChange={(e) => setTagsInput(e.target.value)}
+                  />
+                </div>
+
+                <div className="space-y-1.5">
                   <Label>Receipt attachment (optional)</Label>
                   <Input
                     type="file"
@@ -722,6 +995,52 @@ export function ExpensesClient({
           </SelectContent>
         </Select>
       </div>
+
+      {/* Tag Filter Chips & Total Banner */}
+      {allTags.length > 0 ? (
+        <div className="space-y-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-xs text-muted-foreground flex items-center gap-1 mr-1">
+              <Tag className="h-3 w-3" /> Tags:
+            </span>
+            <button
+              type="button"
+              onClick={() => setFilterTag(null)}
+              className={`rounded-full px-2.5 py-0.5 text-xs border cursor-pointer transition-colors ${
+                filterTag === null
+                  ? "bg-primary text-primary-foreground border-primary"
+                  : "bg-card text-muted-foreground border-border hover:bg-secondary"
+              }`}
+            >
+              All
+            </button>
+            {allTags.map((tg) => (
+              <button
+                key={tg}
+                type="button"
+                onClick={() => setFilterTag(filterTag === tg ? null : tg)}
+                className={`rounded-full px-2.5 py-0.5 text-xs border cursor-pointer transition-colors ${
+                  filterTag === tg
+                    ? "bg-primary text-primary-foreground border-primary"
+                    : "bg-card text-muted-foreground border-border hover:bg-secondary"
+                }`}
+              >
+                #{tg}
+              </button>
+            ))}
+          </div>
+          {filterTag ? (
+            <div className="rounded-lg border border-primary/25 bg-accent/40 px-3 py-2 text-xs flex items-center justify-between">
+              <span>
+                Showing <strong>{filteredExpenses.length}</strong> expense(s) tagged <strong>#{filterTag}</strong>
+              </span>
+              <span className="font-bold tabular-nums">
+                Total: {formatMoney(activeTagTotalBase, baseCurrency)}
+              </span>
+            </div>
+          ) : null}
+        </div>
+      ) : null}
 
       {/* Expenses Table */}
       <Card>
@@ -789,8 +1108,18 @@ export function ExpensesClient({
                     </TableCell>
                     <TableCell>
                       <div className="flex items-center gap-1.5 flex-wrap">
+                        {e.is_split ? (
+                          <Badge variant="info" className="gap-1">
+                            <Split className="h-3 w-3" /> Split{e.split_count ? ` (${e.split_count})` : ""}
+                          </Badge>
+                        ) : null}
                         {e.is_wrong_envelope ? <Badge variant="warning">Reimbursed</Badge> : null}
                         {e.mission_id ? <Badge variant="info">Mission</Badge> : null}
+                        {(e.tags ?? []).map((tg) => (
+                          <Badge key={tg} variant="secondary" className="text-[10px]">
+                            #{tg}
+                          </Badge>
+                        ))}
                         {Number(e.fee_amount ?? 0) > 0 ? (
                           <Badge variant="outline">Fee {formatMoney(e.fee_amount, e.currency)}</Badge>
                         ) : null}
@@ -859,6 +1188,14 @@ export function ExpensesClient({
                 <Label>Category</Label>
                 <Input value={editCategory} onChange={(e) => setEditCategory(e.target.value)} />
               </div>
+            </div>
+            <div className="space-y-1.5">
+              <Label>Tags (comma separated)</Label>
+              <Input
+                value={editTags}
+                onChange={(e) => setEditTags(e.target.value)}
+                placeholder="zanzibar-trip, eid-2026"
+              />
             </div>
             <div className="space-y-1.5">
               <Label>Payment method</Label>
