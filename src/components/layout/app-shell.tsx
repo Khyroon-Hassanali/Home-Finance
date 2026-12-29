@@ -44,6 +44,7 @@ import {
   Trash2,
   MessageCircle,
   Loader2,
+  History,
 } from "lucide-react";
 import { cn, getInitials } from "@/lib/utils";
 import { VellumLogo, VellumMark } from "@/components/brand/vellum-brand";
@@ -54,6 +55,8 @@ import { AppLockGate } from "@/components/security/app-lock-gate";
 import { QuickEntryDialog } from "@/components/finance/quick-entry-dialog";
 import { AskVellumDialog } from "@/components/finance/ask-vellum-dialog";
 import { LiveNotificationBell } from "@/components/notifications/live-notification-bell";
+import { ChangelogDialog } from "@/components/layout/changelog-dialog";
+import { APP_VERSION } from "@/lib/changelog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
@@ -170,6 +173,7 @@ export function AppShell({
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickMode, setQuickMode] = useState<"expense" | "income">("expense");
   const [askOpen, setAskOpen] = useState(false);
+  const [changelogOpen, setChangelogOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [sidebarConfig, setSidebarConfig] = useState<SidebarConfig>(() => ({
@@ -998,6 +1002,19 @@ export function AppShell({
                   <LogOut className="h-4 w-4" />
                   <span>Log out</span>
                 </DropdownMenuItem>
+
+                <DropdownMenuSeparator />
+
+                <DropdownMenuItem
+                  onSelect={() => setChangelogOpen(true)}
+                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 text-[11px] text-muted-foreground focus:text-foreground"
+                >
+                  <span className="tabular-nums font-medium">Ver. {APP_VERSION}</span>
+                  <span className="inline-flex items-center gap-1 font-medium text-primary hover:underline">
+                    <History className="h-3 w-3" />
+                    Changelog
+                  </span>
+                </DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>
           </div>
@@ -1078,6 +1095,11 @@ export function AppShell({
           onOpenChange={setAskOpen}
           householdId={activeHouseholdId}
           baseCurrency={baseCurrency}
+        />
+
+        <ChangelogDialog
+          open={changelogOpen}
+          onOpenChange={setChangelogOpen}
         />
 
         <AppLockGate

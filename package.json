@@ -1,6 +1,6 @@
 {
   "name": "hearth-ledger",
-  "version": "0.1.0",
+  "version": "2.5.0",
   "private": true,
   "description": "Household Budget & Financial Management System with double-entry ledger, cash envelopes, custody tracking, multi-currency accounts, and dual-approval savings.",
   "scripts": {
