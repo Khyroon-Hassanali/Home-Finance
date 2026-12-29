@@ -11,11 +11,19 @@ export default async function AccountsPage() {
 
   const supabase = await createServerSupabaseClient();
 
+  try {
+    await supabase.rpc("rpc_process_due_bank_monthly_fees", {
+      p_household_id: ctx.household.id,
+    });
+  } catch {
+    // Non-blocking: ensure page always loads even if RPC isn't yet deployed
+  }
+
   const [accountsRes, ratesRes] = await Promise.all([
     supabase
       .from("financial_accounts")
       .select(
-        "id, ledger_account_id, name, account_type, currency, description, icon, is_cash_pool, is_archived, ledger_accounts(cached_balance)"
+        "id, ledger_account_id, name, account_type, currency, description, icon, is_cash_pool, is_archived, monthly_fee_enabled, monthly_fee_amount, monthly_fee_day, monthly_fee_description, monthly_fee_last_charged_month, ledger_accounts(cached_balance)"
       )
       .eq("household_id", ctx.household.id)
       .eq("is_archived", false)
@@ -48,6 +56,11 @@ export default async function AccountsPage() {
       icon: (row.icon as string | null) ?? null,
       is_cash_pool: Boolean(row.is_cash_pool),
       is_archived: Boolean(row.is_archived),
+      monthly_fee_enabled: Boolean(row.monthly_fee_enabled),
+      monthly_fee_amount: String(row.monthly_fee_amount ?? "0"),
+      monthly_fee_day: row.monthly_fee_day != null ? Number(row.monthly_fee_day) : null,
+      monthly_fee_description: (row.monthly_fee_description as string | null) ?? null,
+      monthly_fee_last_charged_month: (row.monthly_fee_last_charged_month as string | null) ?? null,
     };
   });
 

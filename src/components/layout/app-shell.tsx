@@ -16,7 +16,6 @@ import {
   ArrowLeftRight,
   ScrollText,
   BarChart3,
-  Bell,
   Settings,
   CreditCard,
   ChevronsUpDown,
@@ -41,6 +40,10 @@ import {
   RotateCcw,
   X,
   Menu,
+  Minus,
+  Trash2,
+  MessageCircle,
+  Loader2,
 } from "lucide-react";
 import { cn, getInitials } from "@/lib/utils";
 import { VellumLogo, VellumMark } from "@/components/brand/vellum-brand";
@@ -50,6 +53,16 @@ import { PwaRegister } from "@/components/pwa/pwa-register";
 import { AppLockGate } from "@/components/security/app-lock-gate";
 import { QuickEntryDialog } from "@/components/finance/quick-entry-dialog";
 import { AskVellumDialog } from "@/components/finance/ask-vellum-dialog";
+import { LiveNotificationBell } from "@/components/notifications/live-notification-bell";
+import { Input } from "@/components/ui/input";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -82,6 +95,9 @@ import {
 } from "@/lib/household/modules";
 import {
   DEFAULT_HIDDEN_FEATURES,
+  getHiddenSectionsForRole,
+  HIDEABLE_ROLES,
+  HIDEABLE_SECTIONS,
   type HiddenFeatures,
 } from "@/lib/household/visibility";
 import type { SubscriptionStatus } from "@/lib/saas/plans";
@@ -160,7 +176,18 @@ export function AppShell({
     order: userSettings?.sidebar_config?.order ?? [],
     hidden: userSettings?.sidebar_config?.hidden ?? [],
     collapsed: Boolean(userSettings?.sidebar_config?.collapsed),
+    dividers: userSettings?.sidebar_config?.dividers ?? {},
   }));
+  const [newDividerLabel, setNewDividerLabel] = useState("");
+  const [roleVisibilityDraft, setRoleVisibilityDraft] = useState<HiddenFeatures>(hiddenFeatures);
+  const [selectedRoleKey, setSelectedRoleKey] = useState<string>("__all__");
+  const [savingRoleVisibility, setSavingRoleVisibility] = useState(false);
+
+  useEffect(() => {
+    setRoleVisibilityDraft(hiddenFeatures);
+  }, [hiddenFeatures]);
+
+  const canManageRoleVisibility = isSuperAdmin || userRole === "owner";
 
   const {
     colorScheme,
@@ -229,7 +256,9 @@ export function AppShell({
   }
 
   const availableNavItems = useMemo(() => {
-    const hiddenByAdmin = new Set(isSuperAdmin ? [] : hiddenFeatures.hidden_sections);
+    const hiddenByAdmin = new Set(
+      getHiddenSectionsForRole(hiddenFeatures, userRole, isSuperAdmin)
+    );
     const filtered = DEFAULT_NAV_ITEMS.filter((item) => {
       const sectionKey = item.href.replace(/^\//, "");
       if (hiddenByAdmin.has(sectionKey)) return false;
@@ -246,32 +275,119 @@ export function AppShell({
 
     const dashboard = filtered.find((i) => i.href === "/dashboard")!;
     const rest = filtered.filter((i) => i.href !== "/dashboard");
-    const orderIdx = new Map(sidebarConfig.order.map((href, idx) => [href, idx]));
+    const orderIdx = new Map(sidebarConfig.order.map((key, idx) => [key, idx]));
     rest.sort((a, b) => {
       const ai = orderIdx.has(a.href) ? orderIdx.get(a.href)! : 999;
       const bi = orderIdx.has(b.href) ? orderIdx.get(b.href)! : 999;
       return ai - bi;
     });
     return [dashboard, ...rest];
-  }, [enabledModules, hiddenFeatures.hidden_sections, isSuperAdmin, sidebarConfig.order]);
+  }, [enabledModules, hiddenFeatures, isSuperAdmin, userRole, sidebarConfig.order]);
+
+  type SidebarEntry =
+    | { kind: "nav"; key: string; item: (typeof availableNavItems)[number] }
+    | { kind: "divider"; key: string; label: string };
+
+  const customizableEntries = useMemo<SidebarEntry[]>(() => {
+    const dividersMap = sidebarConfig.dividers ?? {};
+    const navMap = new Map(
+      availableNavItems.filter((i) => !i.locked).map((i) => [i.href, i])
+    );
+    const entries: SidebarEntry[] = [];
+    const seen = new Set<string>();
+
+    for (const key of sidebarConfig.order) {
+      if (seen.has(key)) continue;
+      if (key.startsWith("divider:") && key in dividersMap) {
+        entries.push({ kind: "divider", key, label: dividersMap[key] ?? "" });
+        seen.add(key);
+      } else if (navMap.has(key)) {
+        entries.push({ kind: "nav", key, item: navMap.get(key)! });
+        seen.add(key);
+      }
+    }
+
+    for (const [href, item] of navMap.entries()) {
+      if (!seen.has(href)) {
+        entries.push({ kind: "nav", key: href, item });
+        seen.add(href);
+      }
+    }
+
+    for (const [divKey, divLabel] of Object.entries(dividersMap)) {
+      if (!seen.has(divKey)) {
+        entries.push({ kind: "divider", key: divKey, label: divLabel ?? "" });
+        seen.add(divKey);
+      }
+    }
+
+    return entries;
+  }, [availableNavItems, sidebarConfig.dividers, sidebarConfig.order]);
 
   const userHiddenSet = useMemo(
     () => new Set(sidebarConfig.hidden.filter((h) => h !== "/dashboard")),
     [sidebarConfig.hidden]
   );
 
-  const visibleNavItems = availableNavItems.filter((item) => !userHiddenSet.has(item.href));
+  const dashboardNavItem = availableNavItems.find((i) => i.href === "/dashboard")!;
 
-  function moveNavItem(href: string, delta: -1 | 1) {
-    const customizable = availableNavItems.filter((i) => !i.locked).map((i) => i.href);
-    const idx = customizable.indexOf(href);
+  const visibleSidebarEntries = useMemo<SidebarEntry[]>(() => {
+    const raw: SidebarEntry[] = [
+      { kind: "nav", key: dashboardNavItem.href, item: dashboardNavItem },
+      ...customizableEntries.filter(
+        (entry) => entry.kind === "divider" || !userHiddenSet.has(entry.key)
+      ),
+    ];
+    // Trim leading/trailing or consecutive unlabeled dividers
+    const cleaned: SidebarEntry[] = [];
+    for (const entry of raw) {
+      if (entry.kind === "divider") {
+        const prev = cleaned[cleaned.length - 1];
+        if (!prev || (prev.kind === "divider" && !prev.label && !entry.label)) continue;
+      }
+      cleaned.push(entry);
+    }
+    while (cleaned.length > 0 && cleaned[cleaned.length - 1]?.kind === "divider") {
+      cleaned.pop();
+    }
+    return cleaned;
+  }, [dashboardNavItem, customizableEntries, userHiddenSet]);
+
+  function moveEntry(entryKey: string, delta: -1 | 1) {
+    const keys = customizableEntries.map((e) => e.key);
+    const idx = keys.indexOf(entryKey);
     if (idx === -1) return;
     const targetIdx = idx + delta;
-    if (targetIdx < 0 || targetIdx >= customizable.length) return;
-    const nextOrder = [...customizable];
+    if (targetIdx < 0 || targetIdx >= keys.length) return;
+    const nextOrder = [...keys];
     const [moved] = nextOrder.splice(idx, 1);
     nextOrder.splice(targetIdx, 0, moved!);
     void persistSidebarConfig({ ...sidebarConfig, order: nextOrder });
+  }
+
+  function addDivider() {
+    const divId = `divider:${Date.now()}`;
+    const label = newDividerLabel.trim().slice(0, 24);
+    const nextOrder = [...customizableEntries.map((e) => e.key), divId];
+    const nextDividers = { ...(sidebarConfig.dividers ?? {}), [divId]: label };
+    setNewDividerLabel("");
+    void persistSidebarConfig({ ...sidebarConfig, order: nextOrder, dividers: nextDividers });
+    toast.success(label ? `Divider "${label}" added` : "Divider added");
+  }
+
+  function renameDivider(divId: string, label: string) {
+    const nextDividers = {
+      ...(sidebarConfig.dividers ?? {}),
+      [divId]: label.slice(0, 24),
+    };
+    void persistSidebarConfig({ ...sidebarConfig, dividers: nextDividers });
+  }
+
+  function removeDivider(divId: string) {
+    const nextOrder = customizableEntries.map((e) => e.key).filter((k) => k !== divId);
+    const nextDividers = { ...(sidebarConfig.dividers ?? {}) };
+    delete nextDividers[divId];
+    void persistSidebarConfig({ ...sidebarConfig, order: nextOrder, dividers: nextDividers });
   }
 
   function toggleNavHidden(href: string) {
@@ -281,6 +397,58 @@ export function AppShell({
       ? sidebarConfig.hidden.filter((h) => h !== href)
       : [...sidebarConfig.hidden, href];
     void persistSidebarConfig({ ...sidebarConfig, hidden: nextHidden });
+  }
+
+  function isSectionHiddenForSelectedRole(sectionKey: string): boolean {
+    if (selectedRoleKey === "__all__") {
+      return roleVisibilityDraft.hidden_sections.includes(sectionKey);
+    }
+    return (roleVisibilityDraft.role_hidden_sections?.[selectedRoleKey] ?? []).includes(
+      sectionKey
+    );
+  }
+
+  function toggleSectionForSelectedRole(sectionKey: string) {
+    setRoleVisibilityDraft((prev) => {
+      if (selectedRoleKey === "__all__") {
+        const exists = prev.hidden_sections.includes(sectionKey);
+        return {
+          ...prev,
+          hidden_sections: exists
+            ? prev.hidden_sections.filter((k) => k !== sectionKey)
+            : Array.from(new Set([...prev.hidden_sections, sectionKey])),
+        };
+      }
+      const roleMap = { ...(prev.role_hidden_sections ?? {}) };
+      const current = roleMap[selectedRoleKey] ?? [];
+      const exists = current.includes(sectionKey);
+      const nextList = exists
+        ? current.filter((k) => k !== sectionKey)
+        : Array.from(new Set([...current, sectionKey]));
+      if (nextList.length > 0) roleMap[selectedRoleKey] = nextList;
+      else delete roleMap[selectedRoleKey];
+      return { ...prev, role_hidden_sections: roleMap };
+    });
+  }
+
+  async function saveRoleVisibilityRules() {
+    setSavingRoleVisibility(true);
+    try {
+      const { error } = await createClient()
+        .from("households")
+        .update({
+          hidden_features: roleVisibilityDraft,
+          updated_at: new Date().toISOString(),
+        })
+        .eq("id", activeHouseholdId);
+      if (error) throw new Error(error.message);
+      toast.success("Role visibility rules saved");
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to save role visibility rules");
+    } finally {
+      setSavingRoleVisibility(false);
+    }
   }
 
   const collapsed = sidebarConfig.collapsed;
@@ -411,8 +579,25 @@ export function AppShell({
           ) : null}
         </div>
 
-        <nav className="flex-1 overflow-y-auto px-2 py-4 space-y-1">
-          {visibleNavItems.map((item) => {
+        <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
+          {visibleSidebarEntries.map((entry) => {
+            if (entry.kind === "divider") {
+              return collapsed ? (
+                <hr key={entry.key} className="my-2 mx-2 border-border/80" />
+              ) : (
+                <div key={entry.key} className="px-3 pt-3 pb-1.5">
+                  <div className="flex items-center gap-2">
+                    {entry.label ? (
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
+                        {entry.label}
+                      </span>
+                    ) : null}
+                    <div className="h-px flex-1 bg-border/80" />
+                  </div>
+                </div>
+              );
+            }
+            const item = entry.item;
             const Icon = item.icon;
             const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
             return (
@@ -421,13 +606,16 @@ export function AppShell({
                 href={item.href}
                 title={collapsed ? item.label : undefined}
                 className={cn(
-                  "flex items-center rounded-lg text-sm font-medium transition-colors",
-                  collapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2.5",
+                  "relative flex items-center rounded-lg text-sm font-medium transition-colors duration-150",
+                  collapsed ? "justify-center px-2 py-2.5" : "gap-3 px-3 py-2",
                   active
                     ? "bg-accent text-accent-foreground"
-                    : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+                    : "text-muted-foreground hover:bg-secondary/80 hover:text-foreground"
                 )}
               >
+                {active && !collapsed ? (
+                  <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-primary" />
+                ) : null}
                 <Icon className="h-4 w-4 shrink-0" />
                 {!collapsed ? <span className="truncate">{item.label}</span> : null}
               </Link>
@@ -481,8 +669,23 @@ export function AppShell({
                 <X className="h-4 w-4" />
               </button>
             </div>
-            <nav className="flex-1 overflow-y-auto px-3 py-4 space-y-1">
-              {visibleNavItems.map((item) => {
+            <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
+              {visibleSidebarEntries.map((entry) => {
+                if (entry.kind === "divider") {
+                  return (
+                    <div key={entry.key} className="px-2 pt-3 pb-1.5">
+                      <div className="flex items-center gap-2">
+                        {entry.label ? (
+                          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
+                            {entry.label}
+                          </span>
+                        ) : null}
+                        <div className="h-px flex-1 bg-border/80" />
+                      </div>
+                    </div>
+                  );
+                }
+                const item = entry.item;
                 const Icon = item.icon;
                 const active = pathname === item.href || pathname.startsWith(`${item.href}/`);
                 return (
@@ -491,12 +694,15 @@ export function AppShell({
                     href={item.href}
                     onClick={() => setMobileMenuOpen(false)}
                     className={cn(
-                      "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
+                      "relative flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors duration-150",
                       active
                         ? "bg-accent text-accent-foreground"
-                        : "text-muted-foreground hover:bg-secondary hover:text-foreground"
+                        : "text-muted-foreground hover:bg-secondary/80 hover:text-foreground"
                     )}
                   >
+                    {active ? (
+                      <span className="absolute left-0 top-1.5 bottom-1.5 w-[3px] rounded-r-full bg-primary" />
+                    ) : null}
                     <Icon className="h-4 w-4 shrink-0" />
                     <span>{item.label}</span>
                   </Link>
@@ -527,7 +733,7 @@ export function AppShell({
           collapsed ? "lg:pl-16" : "lg:pl-64"
         )}
       >
-        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-2 border-b border-border bg-card/95 backdrop-blur px-3 sm:px-6">
+        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-2 border-b border-border/80 bg-card/85 backdrop-blur-md px-3 sm:px-6">
           {/* Left: Mobile Logo Drawer Trigger + Household name */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
@@ -603,17 +809,6 @@ export function AppShell({
               </DropdownMenuContent>
             </DropdownMenu>
 
-            <Button
-              variant="ghost"
-              size="icon"
-              className="h-9 w-9"
-              aria-label="Ask Vellum AI"
-              title="Ask Vellum"
-              onClick={() => setAskOpen(true)}
-            >
-              <Sparkles className="h-4 w-4 text-primary" />
-            </Button>
-
             <PwaRegister />
 
             <Button
@@ -627,19 +822,11 @@ export function AppShell({
               <Lock className="h-4 w-4" />
             </Button>
 
-            <Link
-              href="/notifications"
-              className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-secondary text-foreground transition-colors"
-              aria-label="Notifications"
-              title="Notifications"
-            >
-              <Bell className="h-4 w-4" />
-              {unreadNotifications > 0 ? (
-                <span className="absolute right-1.5 top-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-destructive px-1 text-[9px] font-bold text-destructive-foreground">
-                  {unreadNotifications > 9 ? "9+" : unreadNotifications}
-                </span>
-              ) : null}
-            </Link>
+            <LiveNotificationBell
+              householdId={activeHouseholdId}
+              userId={userId}
+              initialUnread={unreadNotifications}
+            />
 
             {/* User Avatar Logo & Account Dropdown */}
             <DropdownMenu>
@@ -855,12 +1042,26 @@ export function AppShell({
 
         <main
           className={cn(
-            "flex-1 p-4 sm:p-6 pb-8 w-full mx-auto transition-all",
+            "flex-1 p-4 sm:p-6 pb-24 w-full mx-auto transition-[max-width] duration-150",
             collapsed ? "max-w-none" : "max-w-7xl"
           )}
         >
           {children}
         </main>
+
+        {/* Bottom-right floating AI chat assistant (clear of page content via pb-24) */}
+        {!askOpen ? (
+          <button
+            type="button"
+            onClick={() => setAskOpen(true)}
+            aria-label="Ask Vellum AI"
+            title="Ask Vellum"
+            className="fixed bottom-5 right-5 z-40 inline-flex h-12 items-center gap-2 rounded-full bg-primary px-3.5 sm:px-4 text-primary-foreground shadow-lg hover:bg-primary/90 active:scale-[0.98] transition-[background-color,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+          >
+            <MessageCircle className="h-5 w-5 shrink-0" />
+            <span className="hidden sm:inline text-sm font-medium pr-0.5">Ask Vellum</span>
+          </button>
+        ) : null}
 
         <QuickEntryDialog
           open={quickOpen}
@@ -887,95 +1088,252 @@ export function AppShell({
 
         {/* Customize Sidebar Dialog */}
         <Dialog open={customizeOpen} onOpenChange={setCustomizeOpen}>
-          <DialogContent className="max-w-md">
+          <DialogContent className="max-w-lg">
             <DialogHeader>
               <DialogTitle>Customize Sidebar</DialogTitle>
               <DialogDescription>
-                Reorder or hide navigation items. Dashboard stays pinned at the top.
+                Reorder items, add movable dividers, hide options for yourself, or control what other user roles see.
               </DialogDescription>
             </DialogHeader>
-            <div className="space-y-1.5 max-h-[60vh] overflow-y-auto pr-1">
-              {availableNavItems.map((item) => {
-                const Icon = item.icon;
-                const isHidden = userHiddenSet.has(item.href);
-                const customizable = availableNavItems.filter((i) => !i.locked);
-                const pos = customizable.findIndex((i) => i.href === item.href);
-                return (
-                  <div
-                    key={item.href}
-                    className={cn(
-                      "flex items-center justify-between gap-2 rounded-lg border px-3 py-2",
-                      isHidden ? "border-border/60 bg-secondary/30 opacity-65" : "border-border bg-card"
-                    )}
-                  >
+
+            <Tabs defaultValue="personal" className="space-y-3">
+              {canManageRoleVisibility ? (
+                <TabsList className="grid w-full grid-cols-2">
+                  <TabsTrigger value="personal">My Sidebar</TabsTrigger>
+                  <TabsTrigger value="roles">Hide for Other Roles</TabsTrigger>
+                </TabsList>
+              ) : null}
+
+              <TabsContent value="personal" className="space-y-3 mt-0">
+                <div className="flex items-center gap-2">
+                  <Input
+                    placeholder="Divider label (optional, e.g. Planning)"
+                    value={newDividerLabel}
+                    onChange={(e) => setNewDividerLabel(e.target.value)}
+                    className="h-9 text-sm"
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addDivider();
+                      }
+                    }}
+                  />
+                  <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" onClick={addDivider}>
+                    <Minus className="h-3.5 w-3.5" />
+                    Add Divider
+                  </Button>
+                </div>
+
+                <div className="space-y-1.5 max-h-[52vh] overflow-y-auto pr-1">
+                  {/* Pinned Dashboard row */}
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 py-2">
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
-                      <span className="text-sm font-medium truncate">{item.label}</span>
-                      {item.locked ? (
-                        <Badge variant="outline" className="text-[10px]">Pinned</Badge>
-                      ) : null}
+                      <LayoutDashboard className="h-4 w-4 text-muted-foreground shrink-0" />
+                      <span className="text-sm font-medium truncate">Dashboard</span>
+                      <Badge variant="outline" className="text-[10px]">Pinned</Badge>
                     </div>
-                    {!item.locked ? (
-                      <div className="flex items-center gap-1 shrink-0">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          title="Move up"
-                          disabled={pos <= 0}
-                          onClick={() => moveNavItem(item.href, -1)}
-                        >
-                          <ArrowUp className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          title="Move down"
-                          disabled={pos === customizable.length - 1}
-                          onClick={() => moveNavItem(item.href, 1)}
-                        >
-                          <ArrowDown className="h-3.5 w-3.5" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon"
-                          className="h-7 w-7"
-                          title={isHidden ? "Show item" : "Hide item"}
-                          onClick={() => toggleNavHidden(item.href)}
-                        >
-                          {isHidden ? (
-                            <EyeOff className="h-3.5 w-3.5 text-muted-foreground" />
-                          ) : (
-                            <Eye className="h-3.5 w-3.5 text-primary" />
-                          )}
-                        </Button>
-                      </div>
-                    ) : null}
                   </div>
-                );
-              })}
-            </div>
-            <DialogFooter className="flex-row justify-between sm:justify-between gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => {
-                  void persistSidebarConfig({ order: [], hidden: [], collapsed: false });
-                  toast.success("Sidebar reset to defaults");
-                }}
-              >
-                <RotateCcw className="h-3.5 w-3.5" />
-                Reset
-              </Button>
-              <Button type="button" size="sm" onClick={() => setCustomizeOpen(false)}>
-                Done
-              </Button>
-            </DialogFooter>
+
+                  {customizableEntries.map((entry, pos) => {
+                    if (entry.kind === "divider") {
+                      return (
+                        <div
+                          key={entry.key}
+                          className="flex items-center justify-between gap-2 rounded-lg border border-dashed border-border bg-secondary/40 px-3 py-1.5"
+                        >
+                          <div className="flex items-center gap-2 min-w-0 flex-1">
+                            <Minus className="h-3.5 w-3.5 text-muted-foreground shrink-0" />
+                            <input
+                              type="text"
+                              value={entry.label}
+                              placeholder="Hairline divider (click to label)"
+                              onChange={(e) => renameDivider(entry.key, e.target.value)}
+                              className="w-full bg-transparent text-xs font-medium uppercase tracking-wider text-muted-foreground focus:outline-none focus:text-foreground"
+                            />
+                          </div>
+                          <div className="flex items-center gap-0.5 shrink-0">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              title="Move divider up"
+                              disabled={pos <= 0}
+                              onClick={() => moveEntry(entry.key, -1)}
+                            >
+                              <ArrowUp className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7"
+                              title="Move divider down"
+                              disabled={pos === customizableEntries.length - 1}
+                              onClick={() => moveEntry(entry.key, 1)}
+                            >
+                              <ArrowDown className="h-3.5 w-3.5" />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              className="h-7 w-7 text-destructive hover:text-destructive"
+                              title="Remove divider"
+                              onClick={() => removeDivider(entry.key)}
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+                      );
+                    }
+
+                    const item = entry.item;
+                    const Icon = item.icon;
+                    const isHidden = userHiddenSet.has(item.href);
+                    return (
+                      <div
+                        key={item.href}
+                        className={cn(
+                          "flex items-center justify-between gap-2 rounded-lg border px-3 py-2",
+                          isHidden ? "border-border/60 bg-secondary/30 opacity-65" : "border-border bg-card"
+                        )}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <Icon className="h-4 w-4 text-muted-foreground shrink-0" />
+                          <span className="text-sm font-medium truncate">{item.label}</span>
+                        </div>
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            title="Move up"
+                            disabled={pos <= 0}
+                            onClick={() => moveEntry(entry.key, -1)}
+                          >
+                            <ArrowUp className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            title="Move down"
+                            disabled={pos === customizableEntries.length - 1}
+                            onClick={() => moveEntry(entry.key, 1)}
+                          >
+                            <ArrowDown className="h-3.5 w-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-7 w-7"
+                            title={isHidden ? "Show item" : "Hide item"}
+                            onClick={() => toggleNavHidden(item.href)}
+                          >
+                            {isHidden ? (
+                              <EyeOff className="h-3.5 w-3.5 text-muted-foreground" />
+                            ) : (
+                              <Eye className="h-3.5 w-3.5 text-primary" />
+                            )}
+                          </Button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <DialogFooter className="flex-row justify-between sm:justify-between gap-2 pt-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => {
+                      void persistSidebarConfig({ order: [], hidden: [], collapsed: false, dividers: {} });
+                      toast.success("Sidebar reset to defaults");
+                    }}
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset
+                  </Button>
+                  <Button type="button" size="sm" onClick={() => setCustomizeOpen(false)}>
+                    Done
+                  </Button>
+                </DialogFooter>
+              </TabsContent>
+
+              {canManageRoleVisibility ? (
+                <TabsContent value="roles" className="space-y-3 mt-0">
+                  <div className="space-y-1.5">
+                    <p className="text-xs text-muted-foreground">
+                      Choose which user type should not see specific sections. Owners / Super Admins always keep full access.
+                    </p>
+                    <Select value={selectedRoleKey} onValueChange={setSelectedRoleKey}>
+                      <SelectTrigger className="h-9">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {HIDEABLE_ROLES.map((r) => (
+                          <SelectItem key={r.key} value={r.key}>
+                            {r.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  <div className="space-y-1.5 max-h-[48vh] overflow-y-auto pr-1">
+                    {HIDEABLE_SECTIONS.map((sec) => {
+                      const isHidden = isSectionHiddenForSelectedRole(sec.key);
+                      return (
+                        <div
+                          key={sec.key}
+                          className={cn(
+                            "flex items-center justify-between gap-2 rounded-lg border px-3 py-2",
+                            isHidden ? "border-border/60 bg-secondary/30 opacity-75" : "border-border bg-card"
+                          )}
+                        >
+                          <div className="min-w-0">
+                            <p className="text-sm font-medium truncate">{sec.label}</p>
+                            <p className="text-[11px] text-muted-foreground truncate">
+                              {isHidden ? "Hidden from selected role" : "Visible"}
+                            </p>
+                          </div>
+                          <Button
+                            type="button"
+                            variant="ghost"
+                            size="icon"
+                            className="h-8 w-8 shrink-0"
+                            title={isHidden ? "Show for role" : "Hide for role"}
+                            onClick={() => toggleSectionForSelectedRole(sec.key)}
+                          >
+                            {isHidden ? (
+                              <EyeOff className="h-4 w-4 text-muted-foreground" />
+                            ) : (
+                              <Eye className="h-4 w-4 text-primary" />
+                            )}
+                          </Button>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  <DialogFooter className="flex-row justify-end gap-2 pt-2">
+                    <Button type="button" variant="outline" size="sm" onClick={() => setCustomizeOpen(false)}>
+                      Close
+                    </Button>
+                    <Button type="button" size="sm" disabled={savingRoleVisibility} onClick={() => void saveRoleVisibilityRules()}>
+                      {savingRoleVisibility ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                      Save Role Visibility
+                    </Button>
+                  </DialogFooter>
+                </TabsContent>
+              ) : null}
+            </Tabs>
           </DialogContent>
         </Dialog>
       </div>

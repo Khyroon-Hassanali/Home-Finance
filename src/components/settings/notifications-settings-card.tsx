@@ -19,6 +19,7 @@ export const NOTIFICATION_CATEGORY_OPTIONS = [
   { key: "money_request", label: "Money Requests", desc: "Incoming requests, approvals, and receipt confirmations." },
   { key: "savings_approval", label: "Savings Approvals", desc: "Dual-approval requests, approvals, and rejections." },
   { key: "upcoming_payment", label: "Upcoming & Overdue Payments", desc: "Scheduled sinking fund due dates and shortfalls." },
+  { key: "bank_monthly_fee", label: "Bank Monthly Charges", desc: "Alerts when automated monthly bank fees are deducted." },
   { key: "underfunded_envelope", label: "Underfunded Envelope Alerts", desc: "Warnings when envelopes dip below target." },
   { key: "subscription", label: "Billing & Trial Alerts", desc: "Trial countdowns, renewals, and payment alerts." },
   { key: "security", label: "Security Alerts", desc: "New member joins, role changes, and lock warnings." },
@@ -56,6 +57,38 @@ export function NotificationsSettingsCard({
 }) {
   const [prefs, setPrefs] = useState<FullNotificationPrefs>(initialPrefs);
   const [busy, setBusy] = useState(false);
+  const [testBusy, setTestBusy] = useState(false);
+
+  const pushPermission =
+    typeof window !== "undefined" && "Notification" in window
+      ? Notification.permission
+      : "unsupported";
+
+  async function sendTestNotification() {
+    setTestBusy(true);
+    try {
+      const res = await fetch("/api/notifications/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ householdId }),
+      });
+      const json = (await res.json()) as {
+        pushSent?: boolean;
+        pushError?: string;
+        error?: string;
+      };
+      if (!res.ok) throw new Error(json.error ?? "Failed to send test alert");
+      toast.success(
+        json.pushSent
+          ? "Test alert sent to your inbox AND browser push!"
+          : "Test alert added to your inbox! Enable Push to also receive device popups."
+      );
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Test alert failed");
+    } finally {
+      setTestBusy(false);
+    }
+  }
 
   async function persist(next: FullNotificationPrefs) {
     setPrefs(next);
@@ -95,6 +128,7 @@ export function NotificationsSettingsCard({
         toast.error("Notification permission was denied.");
         return;
       }
+      await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
       const reg = await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
@@ -139,17 +173,29 @@ export function NotificationsSettingsCard({
             />
           </div>
 
-          <div className="flex items-center justify-between gap-3 rounded-lg border border-border p-3.5">
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-border p-3.5">
             <div>
               <p className="text-sm font-medium">Browser &amp; mobile push notifications</p>
               <p className="text-xs text-muted-foreground">
-                Receive real-time alerts even when Vellum is closed.
+                {pushPermission === "granted"
+                  ? "Allowed in this browser — ready for real-time alerts."
+                  : pushPermission === "denied"
+                    ? "Blocked in browser settings — allow notifications for this site to enable."
+                    : pushPermission === "unsupported"
+                      ? "Not supported in this browser."
+                      : "Click Enable Push to allow instant alerts even when Vellum is closed."}
               </p>
             </div>
-            <Button size="sm" variant="outline" disabled={busy} onClick={() => void enableWebPush()}>
-              {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-              {prefs.push_enabled ? "Re-sync Push" : "Enable Push"}
-            </Button>
+            <div className="flex items-center gap-2 shrink-0">
+              <Button size="sm" variant="outline" disabled={busy || pushPermission === "denied" || pushPermission === "unsupported"} onClick={() => void enableWebPush()}>
+                {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                {prefs.push_enabled ? "Re-sync Push" : "Enable Push"}
+              </Button>
+              <Button size="sm" variant="secondary" disabled={testBusy} onClick={() => void sendTestNotification()}>
+                {testBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                Send Test
+              </Button>
+            </div>
           </div>
 
           <div className="flex items-center justify-between rounded-lg border border-border p-3.5">

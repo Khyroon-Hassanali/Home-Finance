@@ -27,6 +27,7 @@ export interface SidebarConfig {
   order: string[];
   hidden: string[];
   collapsed: boolean;
+  dividers?: Record<string, string>;
 }
 
 export interface UserAppearanceSettings {

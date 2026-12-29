@@ -17,6 +17,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -69,6 +70,11 @@ export interface AccountListItem {
   icon?: string | null;
   is_cash_pool: boolean;
   is_archived: boolean;
+  monthly_fee_enabled?: boolean;
+  monthly_fee_amount?: string;
+  monthly_fee_day?: number | null;
+  monthly_fee_description?: string | null;
+  monthly_fee_last_charged_month?: string | null;
 }
 
 interface AccountsClientProps {
@@ -130,6 +136,10 @@ export function AccountsClient({
   const [accOpening, setAccOpening] = useState("0");
   const [accDesc, setAccDesc] = useState("");
   const [accIcon, setAccIcon] = useState("bank");
+  const [accMonthlyFeeEnabled, setAccMonthlyFeeEnabled] = useState(false);
+  const [accMonthlyFeeAmount, setAccMonthlyFeeAmount] = useState("");
+  const [accMonthlyFeeDay, setAccMonthlyFeeDay] = useState("1");
+  const [accMonthlyFeeDesc, setAccMonthlyFeeDesc] = useState("Monthly bank maintenance fee");
 
   // Direct account expense dialog (no envelope required)
   const [expOpen, setExpOpen] = useState(false);
@@ -164,6 +174,10 @@ export function AccountsClient({
   const [editType, setEditType] = useState<FinancialAccountType>("bank");
   const [editDesc, setEditDesc] = useState("");
   const [editIcon, setEditIcon] = useState("bank");
+  const [editMonthlyFeeEnabled, setEditMonthlyFeeEnabled] = useState(false);
+  const [editMonthlyFeeAmount, setEditMonthlyFeeAmount] = useState("");
+  const [editMonthlyFeeDay, setEditMonthlyFeeDay] = useState("1");
+  const [editMonthlyFeeDesc, setEditMonthlyFeeDesc] = useState("Monthly bank maintenance fee");
   const [stmtRefreshKey, setStmtRefreshKey] = useState(0);
 
   const allowedTypes = getAvailableAccountTypesForCountry(countryCode, {
@@ -195,15 +209,28 @@ export function AccountsClient({
         openingBalance: Number(accOpening || 0),
         description: accDesc || null,
       });
-      if (accIcon) {
-        await supabase.from("financial_accounts").update({ icon: accIcon }).eq("id", newAccountId);
-      }
+      const parsedFee = accMonthlyFeeEnabled ? Number(accMonthlyFeeAmount || 0) : 0;
+      const parsedDay = accMonthlyFeeEnabled ? Math.min(31, Math.max(1, Number(accMonthlyFeeDay || 1))) : null;
+      await supabase
+        .from("financial_accounts")
+        .update({
+          icon: accIcon || "bank",
+          monthly_fee_enabled: accType !== "crypto" && accMonthlyFeeEnabled && parsedFee > 0,
+          monthly_fee_amount: accType !== "crypto" && accMonthlyFeeEnabled ? Math.max(0, parsedFee) : 0,
+          monthly_fee_day: accType !== "crypto" && accMonthlyFeeEnabled ? parsedDay : null,
+          monthly_fee_description: accMonthlyFeeDesc.trim() || "Monthly bank maintenance fee",
+        })
+        .eq("id", newAccountId);
       toast.success("Account created");
       setAddOpen(false);
       setAccName("");
       setAccOpening("0");
       setAccDesc("");
       setAccIcon("bank");
+      setAccMonthlyFeeEnabled(false);
+      setAccMonthlyFeeAmount("");
+      setAccMonthlyFeeDay("1");
+      setAccMonthlyFeeDesc("Monthly bank maintenance fee");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to create account");
@@ -322,6 +349,14 @@ export function AccountsClient({
     setEditType(selectedStmtAccount.account_type);
     setEditDesc(selectedStmtAccount.description ?? "");
     setEditIcon(selectedStmtAccount.icon || "bank");
+    setEditMonthlyFeeEnabled(Boolean(selectedStmtAccount.monthly_fee_enabled));
+    setEditMonthlyFeeAmount(
+      selectedStmtAccount.monthly_fee_amount && Number(selectedStmtAccount.monthly_fee_amount) > 0
+        ? String(Number(selectedStmtAccount.monthly_fee_amount))
+        : ""
+    );
+    setEditMonthlyFeeDay(String(selectedStmtAccount.monthly_fee_day ?? 1));
+    setEditMonthlyFeeDesc(selectedStmtAccount.monthly_fee_description || "Monthly bank maintenance fee");
     setEditOpen(true);
   }
 
@@ -330,6 +365,9 @@ export function AccountsClient({
     if (!selectedStmtAccount) return;
     setBusy(true);
     try {
+      const canHaveMonthlyFee = !selectedStmtAccount.is_cash_pool && editType !== "crypto";
+      const parsedFee = editMonthlyFeeEnabled ? Number(editMonthlyFeeAmount || 0) : 0;
+      const parsedDay = editMonthlyFeeEnabled ? Math.min(31, Math.max(1, Number(editMonthlyFeeDay || 1))) : null;
       const { error } = await createClient()
         .from("financial_accounts")
         .update({
@@ -337,6 +375,10 @@ export function AccountsClient({
           account_type: selectedStmtAccount.is_cash_pool ? "cash_pool" : editType,
           description: editDesc.trim() || null,
           icon: editIcon || "bank",
+          monthly_fee_enabled: canHaveMonthlyFee && editMonthlyFeeEnabled && parsedFee > 0,
+          monthly_fee_amount: canHaveMonthlyFee && editMonthlyFeeEnabled ? Math.max(0, parsedFee) : 0,
+          monthly_fee_day: canHaveMonthlyFee && editMonthlyFeeEnabled ? parsedDay : null,
+          monthly_fee_description: editMonthlyFeeDesc.trim() || "Monthly bank maintenance fee",
           updated_at: new Date().toISOString(),
         })
         .eq("id", selectedStmtAccount.id);
@@ -707,6 +749,62 @@ export function AccountsClient({
                     <Label>Description (optional)</Label>
                     <Input value={accDesc} onChange={(e) => setAccDesc(e.target.value)} placeholder="Primary salary checking account" />
                   </div>
+                  {accType !== "crypto" ? (
+                    <div className="rounded-xl border border-border bg-secondary/30 p-3 space-y-3">
+                      <div className="flex items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium leading-tight">Auto-deduct monthly charge</p>
+                          <p className="text-[11px] text-muted-foreground mt-0.5">
+                            Automatically record bank maintenance fees on your chosen day.
+                          </p>
+                        </div>
+                        <Switch
+                          checked={accMonthlyFeeEnabled}
+                          onCheckedChange={setAccMonthlyFeeEnabled}
+                        />
+                      </div>
+                      {accMonthlyFeeEnabled ? (
+                        <div className="space-y-2.5 pt-1 border-t border-border/70">
+                          <div className="grid grid-cols-2 gap-3">
+                            <div className="space-y-1">
+                              <Label className="text-xs">Fee amount ({accCurrency})</Label>
+                              <Input
+                                type="number"
+                                step="any"
+                                min="0.01"
+                                required
+                                placeholder="e.g. 5000"
+                                value={accMonthlyFeeAmount}
+                                onChange={(e) => setAccMonthlyFeeAmount(e.target.value)}
+                              />
+                            </div>
+                            <div className="space-y-1">
+                              <Label className="text-xs">Deduction day</Label>
+                              <Select value={accMonthlyFeeDay} onValueChange={setAccMonthlyFeeDay}>
+                                <SelectTrigger><SelectValue /></SelectTrigger>
+                                <SelectContent>
+                                  {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+                                    <SelectItem key={d} value={d}>Day {d}</SelectItem>
+                                  ))}
+                                </SelectContent>
+                              </Select>
+                            </div>
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-xs">Charge description</Label>
+                            <Input
+                              value={accMonthlyFeeDesc}
+                              onChange={(e) => setAccMonthlyFeeDesc(e.target.value)}
+                              placeholder="Monthly bank maintenance fee"
+                            />
+                            <p className="text-[10px] text-muted-foreground">
+                              Days 29–31 deduct on the last day of shorter months.
+                            </p>
+                          </div>
+                        </div>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <div className="space-y-1.5">
                     <Label>Icon</Label>
                     <IconPicker value={accIcon} onChange={setAccIcon} defaultCategory="finance" />
@@ -784,6 +882,11 @@ export function AccountsClient({
                                 <p>{acc.name}</p>
                                 {acc.description ? (
                                   <p className="text-xs text-muted-foreground font-normal">{acc.description}</p>
+                                ) : null}
+                                {acc.monthly_fee_enabled && Number(acc.monthly_fee_amount) > 0 && acc.monthly_fee_day ? (
+                                  <p className="text-[11px] text-muted-foreground font-normal mt-0.5 tabular-nums">
+                                    Auto fee: {formatMoney(acc.monthly_fee_amount ?? 0, acc.currency)} · Day {acc.monthly_fee_day}
+                                  </p>
                                 ) : null}
                               </div>
                             </div>
@@ -1009,6 +1112,68 @@ export function AccountsClient({
               <Label>Description (optional)</Label>
               <Input value={editDesc} onChange={(e) => setEditDesc(e.target.value)} />
             </div>
+            {!selectedStmtAccount?.is_cash_pool && editType !== "crypto" ? (
+              <div className="rounded-xl border border-border bg-secondary/30 p-3 space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium leading-tight">Auto-deduct monthly charge</p>
+                    <p className="text-[11px] text-muted-foreground mt-0.5">
+                      Deduct automatically each month on your selected date.
+                    </p>
+                  </div>
+                  <Switch
+                    checked={editMonthlyFeeEnabled}
+                    onCheckedChange={setEditMonthlyFeeEnabled}
+                  />
+                </div>
+                {editMonthlyFeeEnabled ? (
+                  <div className="space-y-2.5 pt-1 border-t border-border/70">
+                    <div className="grid grid-cols-2 gap-3">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Fee amount ({selectedStmtAccount?.currency ?? baseCurrency})</Label>
+                        <Input
+                          type="number"
+                          step="any"
+                          min="0.01"
+                          required
+                          placeholder="e.g. 5000"
+                          value={editMonthlyFeeAmount}
+                          onChange={(e) => setEditMonthlyFeeAmount(e.target.value)}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Deduction day</Label>
+                        <Select value={editMonthlyFeeDay} onValueChange={setEditMonthlyFeeDay}>
+                          <SelectTrigger><SelectValue /></SelectTrigger>
+                          <SelectContent>
+                            {Array.from({ length: 31 }, (_, i) => String(i + 1)).map((d) => (
+                              <SelectItem key={d} value={d}>Day {d}</SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-xs">Charge description</Label>
+                      <Input
+                        value={editMonthlyFeeDesc}
+                        onChange={(e) => setEditMonthlyFeeDesc(e.target.value)}
+                        placeholder="Monthly bank maintenance fee"
+                      />
+                      {selectedStmtAccount?.monthly_fee_last_charged_month ? (
+                        <p className="text-[10px] text-muted-foreground">
+                          Last charged: {selectedStmtAccount.monthly_fee_last_charged_month}
+                        </p>
+                      ) : (
+                        <p className="text-[10px] text-muted-foreground">
+                          Days 29–31 deduct on the last day of shorter months.
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
             <div className="space-y-1.5">
               <Label>Icon</Label>
               <IconPicker value={editIcon} onChange={setEditIcon} defaultCategory="finance" />

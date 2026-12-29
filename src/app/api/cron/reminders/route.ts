@@ -42,6 +42,15 @@ export async function GET(request: NextRequest) {
     .select("id, name, expected_salary_day, budget_start_day");
 
   for (const hh of households ?? []) {
+    // 0. Process any due automated monthly bank charges (idempotent per account per month)
+    try {
+      await supabase.rpc("rpc_process_due_bank_monthly_fees", {
+        p_household_id: hh.id,
+      });
+    } catch {
+      // Continue generating reminders even if fee RPC reports an issue
+    }
+
     const { data: members } = await supabase
       .from("household_members")
       .select("user_id")

@@ -60,6 +60,30 @@ export function NotificationsClient({
   const [busy, setBusy] = useState(false);
   const [showUnreadOnly, setShowUnreadOnly] = useState(false);
   const [prefs, setPrefs] = useState<NotificationPrefs>(initialPrefs);
+  const [testBusy, setTestBusy] = useState(false);
+
+  async function sendTestNotification() {
+    setTestBusy(true);
+    try {
+      const res = await fetch("/api/notifications/test", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ householdId }),
+      });
+      const json = (await res.json()) as { pushSent?: boolean; error?: string };
+      if (!res.ok) throw new Error(json.error ?? "Failed to send test alert");
+      toast.success(
+        json.pushSent
+          ? "Test notification delivered (in-app + push)!"
+          : "Test notification delivered to your inbox!"
+      );
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Test failed");
+    } finally {
+      setTestBusy(false);
+    }
+  }
 
   const visible = showUnreadOnly ? notifications.filter((n) => !n.is_read) : notifications;
   const unreadCount = notifications.filter((n) => !n.is_read).length;
@@ -123,6 +147,7 @@ export function NotificationsClient({
         toast.error("Notification permission was denied.");
         return;
       }
+      await navigator.serviceWorker.register("/sw.js").catch(() => undefined);
       const reg = await navigator.serviceWorker.ready;
       const sub = await reg.pushManager.subscribe({
         userVisibleOnly: true,
@@ -236,15 +261,21 @@ export function NotificationsClient({
                   onCheckedChange={(v) => savePrefs({ ...prefs, in_app_enabled: v })}
                 />
               </div>
-              <div className="flex items-center justify-between rounded-lg border border-border p-3">
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 rounded-lg border border-border p-3">
                 <div>
                   <p className="text-sm font-medium">Browser push notifications</p>
-                  <p className="text-xs text-muted-foreground">Requires VAPID configuration and browser permission.</p>
+                  <p className="text-xs text-muted-foreground">Enable instant popups on desktop or installed mobile PWA.</p>
                 </div>
-                <Button size="sm" variant="outline" disabled={busy} onClick={enableWebPush}>
-                  {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                  {prefs.push_enabled ? "Re-sync Push" : "Enable Push"}
-                </Button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <Button size="sm" variant="outline" disabled={busy} onClick={enableWebPush}>
+                    {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    {prefs.push_enabled ? "Re-sync Push" : "Enable Push"}
+                  </Button>
+                  <Button size="sm" variant="secondary" disabled={testBusy} onClick={() => void sendTestNotification()}>
+                    {testBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
+                    Send Test
+                  </Button>
+                </div>
               </div>
               <div className="flex items-center justify-between rounded-lg border border-border p-3">
                 <div>
