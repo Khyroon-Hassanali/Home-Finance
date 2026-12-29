@@ -4,11 +4,14 @@ import {
   AlertTriangle,
   ArrowRight,
   CalendarClock,
+  CheckCircle2,
+  Circle,
   Coins,
   HandCoins,
   Landmark,
   PiggyBank,
   Receipt,
+  Sparkles,
   Wallet,
 } from "lucide-react";
 import { subDays, format as formatDate } from "date-fns";
@@ -315,6 +318,36 @@ export default async function DashboardPage() {
 
   const recentTxs = txRes.data ?? [];
 
+  const nonPoolAccountsCount = accounts.filter((a) => !a.is_cash_pool).length;
+  const setupMilestones = [
+    {
+      label: "Add your first financial account",
+      hint: "Bank, cash in hand, or mobile money",
+      href: "/accounts",
+      done: nonPoolAccountsCount > 0,
+    },
+    {
+      label: "Create at least 3 envelopes or budgets",
+      hint: `${envelopes.length} of 3 created`,
+      href: "/envelopes",
+      done: envelopes.length >= 3,
+    },
+    {
+      label: "Record your first income or expense",
+      hint: "Populate your live household ledger",
+      href: "/expenses",
+      done: recentTxs.length > 0,
+    },
+    {
+      label: "Invite a household member",
+      hint: "Collaborate with spouse or family",
+      href: "/settings?tab=users",
+      done: Object.keys(memberNameMap).length >= 2,
+    },
+  ];
+  const setupDoneCount = setupMilestones.filter((m) => m.done).length;
+  const showSetupChecklist = setupDoneCount < setupMilestones.length;
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -342,6 +375,63 @@ export default async function DashboardPage() {
           </Button>
         </div>
       </div>
+
+      {showSetupChecklist ? (
+        <Card className="border-primary/30 bg-accent/25">
+          <CardHeader className="pb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <CardTitle className="text-base flex items-center gap-2">
+                  <Sparkles className="h-4 w-4 text-primary" />
+                  Getting Started with Vellum
+                </CardTitle>
+                <CardDescription>
+                  Complete these 4 quick steps to launch your household ledger.
+                </CardDescription>
+              </div>
+              <Badge variant="outline" className="tabular-nums font-semibold">
+                {setupDoneCount} / {setupMilestones.length} complete
+              </Badge>
+            </div>
+            <div className="mt-2 h-2 w-full overflow-hidden rounded-full bg-secondary">
+              <div
+                className="h-full bg-primary transition-all duration-300"
+                style={{ width: `${(setupDoneCount / setupMilestones.length) * 100}%` }}
+              />
+            </div>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+            {setupMilestones.map((m) => (
+              <Link
+                key={m.label}
+                href={m.href}
+                className="flex items-center justify-between gap-3 rounded-lg border border-border bg-card px-3 py-2.5 text-sm transition-colors hover:border-primary/50 hover:bg-secondary/40"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {m.done ? (
+                    <CheckCircle2 className="h-4 w-4 text-primary shrink-0" />
+                  ) : (
+                    <Circle className="h-4 w-4 text-muted-foreground shrink-0" />
+                  )}
+                  <div className="min-w-0">
+                    <p
+                      className={
+                        m.done
+                          ? "font-medium line-through text-muted-foreground truncate"
+                          : "font-medium truncate"
+                      }
+                    >
+                      {m.label}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground truncate">{m.hint}</p>
+                  </div>
+                </div>
+                {!m.done ? <ArrowRight className="h-3.5 w-3.5 text-muted-foreground shrink-0" /> : null}
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {missingRates.length > 0 ? (
         <Alert variant="warning">

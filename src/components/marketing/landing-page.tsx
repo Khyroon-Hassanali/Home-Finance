@@ -112,6 +112,9 @@ export function LandingPage({ plans, sampleFolio }: LandingPageProps) {
             <Link href="/features" className="hover:text-foreground transition-colors">
               Features
             </Link>
+            <Link href="/demo" className="hover:text-foreground transition-colors">
+              Live Demo
+            </Link>
             <a href="#security" className="hover:text-foreground transition-colors">
               Security
             </a>
@@ -162,6 +165,9 @@ export function LandingPage({ plans, sampleFolio }: LandingPageProps) {
                   </Link>
                 </Button>
                 <Button asChild variant="outline" size="lg" className="px-7 h-11">
+                  <Link href="/demo">Try Live Demo</Link>
+                </Button>
+                <Button asChild variant="ghost" size="lg" className="px-5 h-11">
                   <Link href="/features">Explore Features</Link>
                 </Button>
               </div>

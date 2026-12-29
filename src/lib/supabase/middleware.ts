@@ -9,11 +9,13 @@ const PUBLIC_PATHS = [
   "/invite",
   "/features",
   "/pricing",
+  "/demo",
   "/terms",
   "/privacy",
   "/api/health",
   "/api/fx/live",
   "/api/billing/webhook",
+  "/api/bot/quick-log",
 ];
 
 export async function updateSession(request: NextRequest) {

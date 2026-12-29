@@ -12,6 +12,7 @@ import {
   Receipt,
   RefreshCw,
   Search,
+  Sparkles,
   Split,
   Tag,
   Trash2,
@@ -168,6 +169,56 @@ export function ExpensesClient({
   const [expIcon, setExpIcon] = useState("receipt");
   const [showIconPicker, setShowIconPicker] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
+  const [scanningReceipt, setScanningReceipt] = useState(false);
+
+  async function handleScanReceipt() {
+    if (!receiptFile || scanningReceipt) return;
+    if (!receiptFile.type.startsWith("image/")) {
+      toast.info("Select a JPG, PNG, or WebP receipt image to scan with AI.");
+      return;
+    }
+    setScanningReceipt(true);
+    try {
+      const fd = new FormData();
+      fd.append("file", receiptFile);
+      fd.append("householdId", householdId);
+      const res = await fetch("/api/ai/scan-receipt", {
+        method: "POST",
+        body: fd,
+      });
+      const json = (await res.json()) as {
+        configured?: boolean;
+        message?: string;
+        error?: string;
+        data?: {
+          amount: number | null;
+          currency: string | null;
+          merchant_name: string | null;
+          description: string | null;
+          category: string | null;
+        };
+      };
+      if (!res.ok) {
+        toast.error(json.error ?? "Failed to scan receipt.");
+        return;
+      }
+      if (json.configured === false) {
+        toast.info(json.message ?? "AI receipt scanning is not configured yet.");
+        return;
+      }
+      if (json.data) {
+        if (json.data.amount !== null) setAmount(String(json.data.amount));
+        if (json.data.merchant_name) setMerchantName(json.data.merchant_name);
+        if (json.data.description) setDescription(json.data.description);
+        if (json.data.category) setCategory(json.data.category);
+        toast.success("Receipt scanned — review details and save");
+      }
+    } catch {
+      toast.error("Network error while scanning receipt.");
+    } finally {
+      setScanningReceipt(false);
+    }
+  }
   const [pendingQueue, setPendingQueue] = useState<PendingExpenseDraft[]>([]);
   const [syncing, setSyncing] = useState(false);
 
@@ -936,7 +987,24 @@ export function ExpensesClient({
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>Receipt attachment (optional)</Label>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label>Receipt attachment (optional)</Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      className="h-7 px-2.5 text-xs"
+                      disabled={!receiptFile || scanningReceipt || !receiptFile.type.startsWith("image/")}
+                      onClick={() => void handleScanReceipt()}
+                    >
+                      {scanningReceipt ? (
+                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                      ) : (
+                        <Sparkles className="h-3.5 w-3.5 text-primary" />
+                      )}
+                      Scan Receipt (AI)
+                    </Button>
+                  </div>
                   <Input
                     type="file"
                     accept="image/*,application/pdf"

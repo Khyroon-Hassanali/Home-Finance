@@ -49,6 +49,7 @@ import { COLOR_SCHEMES } from "@/lib/theme/palettes";
 import { PwaRegister } from "@/components/pwa/pwa-register";
 import { AppLockGate } from "@/components/security/app-lock-gate";
 import { QuickEntryDialog } from "@/components/finance/quick-entry-dialog";
+import { AskVellumDialog } from "@/components/finance/ask-vellum-dialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -152,6 +153,7 @@ export function AppShell({
   const [switching, setSwitching] = useState(false);
   const [quickOpen, setQuickOpen] = useState(false);
   const [quickMode, setQuickMode] = useState<"expense" | "income">("expense");
+  const [askOpen, setAskOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [sidebarConfig, setSidebarConfig] = useState<SidebarConfig>(() => ({
@@ -601,6 +603,17 @@ export function AppShell({
               </DropdownMenuContent>
             </DropdownMenu>
 
+            <Button
+              variant="ghost"
+              size="icon"
+              className="h-9 w-9"
+              aria-label="Ask Vellum AI"
+              title="Ask Vellum"
+              onClick={() => setAskOpen(true)}
+            >
+              <Sparkles className="h-4 w-4 text-primary" />
+            </Button>
+
             <PwaRegister />
 
             <Button
@@ -856,6 +869,13 @@ export function AppShell({
           onModeChange={setQuickMode}
           householdId={activeHouseholdId}
           userId={userId}
+          baseCurrency={baseCurrency}
+        />
+
+        <AskVellumDialog
+          open={askOpen}
+          onOpenChange={setAskOpen}
+          householdId={activeHouseholdId}
           baseCurrency={baseCurrency}
         />
 

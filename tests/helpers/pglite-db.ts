@@ -25,6 +25,7 @@ const MIGRATION_FILES = [
   "0020_allocations_icons_opening_and_names.sql",
   "0021_splits_bills_comments_tags.sql",
   "0022_debts_networth_rules_purchases.sql",
+  "0023_referrals_and_bot.sql",
 ];
 
 export interface TestDb {
