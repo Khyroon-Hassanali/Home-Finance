@@ -46,6 +46,8 @@ export const createAccountSchema = z.object({
     "mobile_money",
     "topup_card",
     "credit_card",
+    "payment_platform",
+    "business_account",
     "other",
     "crypto",
   ]),

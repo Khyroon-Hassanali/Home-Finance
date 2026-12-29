@@ -78,6 +78,11 @@ import {
   HIDEABLE_SECTIONS,
   type HiddenFeatures,
 } from "@/lib/household/visibility";
+import {
+  DATA_RETENTION_OPTIONS,
+  normalizeRetentionPolicy,
+  type DataRetentionPolicy,
+} from "@/lib/household/retention";
 import { type HouseholdRole } from "@/lib/auth/permissions";
 import type { ComputedSubscription, SubscriptionPlan } from "@/lib/saas/plans";
 import { formatShortDate, getInitials } from "@/lib/utils";
@@ -154,6 +159,7 @@ interface SettingsClientProps {
     base_currency: string;
     country_code?: string;
     require_bank_charges?: boolean;
+    data_retention_policy?: string;
     hidden_features?: HiddenFeatures;
     budget_start_day: number;
     expected_salary_day: number;
@@ -314,6 +320,10 @@ export function SettingsClient({
   const [requireBankCharges, setRequireBankCharges] = useState(
     Boolean(household.require_bank_charges)
   );
+  const [retentionPolicy, setRetentionPolicy] = useState<DataRetentionPolicy>(
+    normalizeRetentionPolicy(household.data_retention_policy)
+  );
+  const [cleanupBusy, setCleanupBusy] = useState(false);
   const [hiddenFeatures, setHiddenFeatures] = useState<HiddenFeatures>(
     household.hidden_features ?? { ...DEFAULT_HIDDEN_FEATURES }
   );
@@ -375,6 +385,7 @@ export function SettingsClient({
           name: hhName.trim(),
           country_code: countryCode,
           require_bank_charges: requireBankCharges,
+          data_retention_policy: retentionPolicy,
           budget_start_day: Number(startDay),
           expected_salary_day: Number(salaryDay),
           daily_reconciliation_time: reconTime,
@@ -389,6 +400,27 @@ export function SettingsClient({
       toast.error(err instanceof Error ? err.message : "Failed to save settings");
     } finally {
       setBusy(false);
+    }
+  }
+
+  async function runRetentionCleanup() {
+    setCleanupBusy(true);
+    try {
+      const { data, error } = await createClient().rpc("rpc_enforce_data_retention", {
+        p_household_id: household.id,
+      });
+      if (error) throw new Error(error.message);
+      const res = (data ?? {}) as { skipped?: boolean; deleted_count?: number };
+      if (res.skipped) {
+        toast.info("Retention policy is set to Permanent — nothing was removed.");
+      } else {
+        toast.success(`Cleanup complete — ${res.deleted_count ?? 0} expired operational record(s) removed.`);
+      }
+      router.refresh();
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to run data cleanup");
+    } finally {
+      setCleanupBusy(false);
     }
   }
 
@@ -825,6 +857,46 @@ export function SettingsClient({
                       disabled={!canManageHousehold}
                       onCheckedChange={setRequireBankCharges}
                     />
+                  </div>
+                </div>
+
+                {/* Data Retention Policy */}
+                <div className="space-y-3 rounded-xl border border-border bg-secondary/25 p-4">
+                  <div className="space-y-1.5">
+                    <Label className="text-sm font-semibold">Data Retention</Label>
+                    <p className="text-xs text-muted-foreground">
+                      Choose how far back to keep activity logs and operational history. Account, envelope, and savings balances are always preserved accurately.
+                    </p>
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2 pt-1">
+                      <Select
+                        value={retentionPolicy}
+                        onValueChange={(v) => setRetentionPolicy(v as DataRetentionPolicy)}
+                        disabled={!canManageHousehold}
+                      >
+                        <SelectTrigger className="sm:w-64">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {DATA_RETENTION_OPTIONS.map((opt) => (
+                            <SelectItem key={opt.value} value={opt.value}>
+                              {opt.label}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      {canManageHousehold && retentionPolicy !== "permanent" ? (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          disabled={cleanupBusy}
+                          onClick={() => void runRetentionCleanup()}
+                        >
+                          {cleanupBusy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                          Run Cleanup Now
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
                 </div>
 

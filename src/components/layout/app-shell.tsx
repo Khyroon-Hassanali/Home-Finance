@@ -56,6 +56,7 @@ import { QuickEntryDialog } from "@/components/finance/quick-entry-dialog";
 import { AskVellumDialog } from "@/components/finance/ask-vellum-dialog";
 import { LiveNotificationBell } from "@/components/notifications/live-notification-bell";
 import { ChangelogDialog } from "@/components/layout/changelog-dialog";
+import { HouseholdRegionProvider } from "@/components/layout/region-context";
 import { APP_VERSION } from "@/lib/changelog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -112,6 +113,7 @@ interface AppShellProps {
   activeHouseholdId: string;
   households: HouseholdSummary[];
   baseCurrency: string;
+  countryCode?: string;
   userId: string;
   userName: string;
   userEmail: string;
@@ -153,6 +155,7 @@ export function AppShell({
   activeHouseholdId,
   households,
   baseCurrency,
+  countryCode = "TZ",
   userId,
   userName,
   userEmail,
@@ -553,6 +556,10 @@ export function AppShell({
   );
 
   return (
+    <HouseholdRegionProvider
+      countryCode={countryCode}
+      hideCrypto={!isSuperAdmin && hiddenFeatures.hide_crypto}
+    >
     <div className="flex min-h-screen bg-background">
       {/* Desktop Sidebar (collapsible & customizable; Billing, Alerts, Settings live in top bar / avatar menu) */}
       <aside
@@ -1360,5 +1367,6 @@ export function AppShell({
         </Dialog>
       </div>
     </div>
+    </HouseholdRegionProvider>
   );
 }

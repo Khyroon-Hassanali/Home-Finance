@@ -51,6 +51,15 @@ export async function GET(request: NextRequest) {
       // Continue generating reminders even if fee RPC reports an issue
     }
 
+    // 0b. Enforce household data retention policy (no-op for 'permanent')
+    try {
+      await supabase.rpc("rpc_enforce_data_retention", {
+        p_household_id: hh.id,
+      });
+    } catch {
+      // Non-blocking cleanup
+    }
+
     const { data: members } = await supabase
       .from("household_members")
       .select("user_id")

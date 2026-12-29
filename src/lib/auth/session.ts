@@ -14,6 +14,10 @@ import {
   DEFAULT_DECLARED_ASSETS,
 } from "@/lib/finance/assets";
 import {
+  normalizeRetentionPolicy,
+  type DataRetentionPolicy,
+} from "@/lib/household/retention";
+import {
   computeSubscriptionStatus,
   DEFAULT_PLANS,
   normalizePlanRow,
@@ -63,6 +67,7 @@ export interface AuthenticatedHouseholdContext {
   isSuperAdmin: boolean;
   countryCode: string;
   requireBankCharges: boolean;
+  dataRetentionPolicy: DataRetentionPolicy;
   hiddenFeatures: HiddenFeatures;
   subscription: ComputedSubscription;
   isFounder: boolean;
@@ -203,6 +208,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     household.created_by === user.id;
   const countryCode = String(household.country_code ?? "TZ").toUpperCase();
   const requireBankCharges = Boolean(household.require_bank_charges);
+  const dataRetentionPolicy = normalizeRetentionPolicy(household.data_retention_policy);
   const hiddenFeatures = normalizeHiddenFeatures(household.hidden_features);
 
   return {
@@ -236,6 +242,7 @@ export async function getActiveHouseholdContext(): Promise<AuthenticatedHousehol
     isSuperAdmin,
     countryCode,
     requireBankCharges,
+    dataRetentionPolicy,
     hiddenFeatures,
     subscription,
     isFounder,

@@ -1,0 +1,205 @@
+import { describe, it, expect, beforeAll, afterAll } from "vitest";
+import { createTestDb, type TestDb } from "../helpers/pglite-db";
+import {
+  getVisibleCatalogIcons,
+  getVisibleIconCategories,
+} from "@/lib/icons/catalog";
+import {
+  getRetentionCutoffDate,
+  normalizeRetentionPolicy,
+} from "@/lib/household/retention";
+
+const FOUNDER_ID = "60000000-0000-0000-0000-000000000001";
+const REGULAR_ID = "60000000-0000-0000-0000-000000000002";
+
+describe("Location-Aware Icons (Crypto, Faith, Local Banks, Mobile Money, Platforms)", () => {
+  it("shows US banks & US mobile money (Zelle/Venmo/Cash App) and hides KE/TZ providers", () => {
+    const icons = getVisibleCatalogIcons("US");
+    const keys = new Set(icons.map((i) => i.key));
+    expect(keys.has("bank_chase")).toBe(true);
+    expect(keys.has("bank_bofa")).toBe(true);
+    expect(keys.has("mm_zelle")).toBe(true);
+    expect(keys.has("mm_venmo")).toBe(true);
+    expect(keys.has("mm_cashapp")).toBe(true);
+    expect(keys.has("bank_crdb")).toBe(false);
+    expect(keys.has("bank_equity")).toBe(false);
+    expect(keys.has("mm_mpesa")).toBe(false);
+    expect(keys.has("mm_mixx")).toBe(false);
+  });
+
+  it("shows KE banks & KE mobile money and hides US/TZ-only providers", () => {
+    const icons = getVisibleCatalogIcons("KE");
+    const keys = new Set(icons.map((i) => i.key));
+    expect(keys.has("bank_equity")).toBe(true);
+    expect(keys.has("bank_kcb")).toBe(true);
+    expect(keys.has("bank_coop_ke")).toBe(true);
+    expect(keys.has("mm_mpesa")).toBe(true);
+    expect(keys.has("mm_tkash")).toBe(true);
+    expect(keys.has("bank_chase")).toBe(false);
+    expect(keys.has("mm_mixx")).toBe(false);
+  });
+
+  it("shows TZ banks & TZ mobile money and hides US/KE-only providers", () => {
+    const icons = getVisibleCatalogIcons("TZ");
+    const keys = new Set(icons.map((i) => i.key));
+    expect(keys.has("bank_crdb")).toBe(true);
+    expect(keys.has("bank_nmb")).toBe(true);
+    expect(keys.has("mm_mpesa")).toBe(true);
+    expect(keys.has("mm_mixx")).toBe(true);
+    expect(keys.has("bank_chase")).toBe(false);
+    expect(keys.has("bank_coop_ke")).toBe(false);
+  });
+
+  it("shows Muslim, Christian, Jewish, Crypto, and Payment Platforms globally, respecting hideCrypto", () => {
+    const gbCats = getVisibleIconCategories("GB");
+    expect(gbCats.some((c) => c.key === "local_banks" && c.label === "Banks (GB)")).toBe(true);
+    expect(gbCats.some((c) => c.key === "faith")).toBe(true);
+    expect(gbCats.some((c) => c.key === "platforms")).toBe(true);
+    expect(gbCats.some((c) => c.key === "crypto")).toBe(true);
+
+    const noCryptoCats = getVisibleIconCategories("US", { hideCrypto: true });
+    expect(noCryptoCats.some((c) => c.key === "crypto")).toBe(false);
+
+    const icons = getVisibleCatalogIcons("KE", { hideCrypto: true });
+    const keys = new Set(icons.map((i) => i.key));
+    expect(keys.has("crypto_btc")).toBe(false);
+    expect(keys.has("faith_mosque")).toBe(true);
+    expect(keys.has("faith_church")).toBe(true);
+    expect(keys.has("faith_menorah")).toBe(true);
+    expect(keys.has("plat_stripe")).toBe(true);
+    expect(keys.has("plat_paypal")).toBe(true);
+  });
+
+  it("hides mobile_money tab automatically for countries with no configured mobile money", () => {
+    const caCats = getVisibleIconCategories("CA");
+    expect(caCats.some((c) => c.key === "mobile_money")).toBe(false);
+    expect(caCats.some((c) => c.key === "local_banks")).toBe(true);
+  });
+});
+
+describe("Data Retention Policy Helpers", () => {
+  it("normalizes values to valid policies defaulting to 6m and computes exact cutoffs", () => {
+    expect(normalizeRetentionPolicy("invalid")).toBe("6m");
+    expect(normalizeRetentionPolicy(null)).toBe("6m");
+    expect(normalizeRetentionPolicy("permanent")).toBe("permanent");
+
+    const now = new Date("2026-12-29T12:00:00Z");
+    expect(getRetentionCutoffDate("permanent", now)).toBeNull();
+    expect(getRetentionCutoffDate("3m", now)?.toISOString().slice(0, 10)).toBe("2026-09-29");
+    expect(getRetentionCutoffDate("6m", now)?.toISOString().slice(0, 10)).toBe("2026-06-29");
+    expect(getRetentionCutoffDate("1y", now)?.toISOString().slice(0, 10)).toBe("2025-12-29");
+    expect(getRetentionCutoffDate("2y", now)?.toISOString().slice(0, 10)).toBe("2024-12-29");
+    expect(getRetentionCutoffDate("5y", now)?.toISOString().slice(0, 10)).toBe("2021-12-29");
+  });
+});
+
+describe("Migration 0025: Payment Platforms, Business Accounts & Data Retention", () => {
+  let db: TestDb;
+  let founderHh: string;
+  let regularHh: string;
+
+  beforeAll(async () => {
+    db = await createTestDb();
+    await db.seedUser(FOUNDER_ID, "Founder", "hassanali.s.kassam@gmail.com");
+    await db.seedUser(REGULAR_ID, "Regular", "regular25@vellum.test");
+
+    founderHh = (
+      await db.queryAsUser<{ id: string }>(
+        FOUNDER_ID,
+        `SELECT public.rpc_create_household('Founder Home', 'TZS', 1, 25) AS id`
+      )
+    ).rows[0]!.id;
+
+    regularHh = (
+      await db.queryAsUser<{ id: string }>(
+        REGULAR_ID,
+        `SELECT public.rpc_create_household('Regular Home', 'USD', 1, 25) AS id`
+      )
+    ).rows[0]!.id;
+  }, 30000);
+
+  afterAll(async () => {
+    await db?.close();
+  });
+
+  it("supports creating Stripe payment_platform and PayPal business_account accounts", async () => {
+    const stripeId = (
+      await db.queryAsUser<{ id: string }>(
+        REGULAR_ID,
+        `SELECT public.rpc_create_financial_account($1, 'Stripe SaaS', 'payment_platform', 'USD', 1200) AS id`,
+        [regularHh]
+      )
+    ).rows[0]!.id;
+
+    const paypalId = (
+      await db.queryAsUser<{ id: string }>(
+        REGULAR_ID,
+        `SELECT public.rpc_create_financial_account($1, 'PayPal Freelance', 'business_account', 'USD', 450) AS id`,
+        [regularHh]
+      )
+    ).rows[0]!.id;
+
+    const rows = await db.queryAsUser<{ id: string; account_type: string }>(
+      REGULAR_ID,
+      `SELECT id, account_type::text FROM public.financial_accounts WHERE id IN ($1, $2) ORDER BY name`,
+      [stripeId, paypalId]
+    );
+    expect(rows.rows.map((r) => r.account_type)).toEqual(["business_account", "payment_platform"]);
+  });
+
+  it("defaults founder households to permanent, regular households to 6m, and prunes expired operational data safely", async () => {
+    const founderPolicy = (
+      await db.pg.query<{ data_retention_policy: string }>(
+        `SELECT data_retention_policy FROM public.households WHERE id = $1`,
+        [founderHh]
+      )
+    ).rows[0]!.data_retention_policy;
+    expect(founderPolicy).toBe("permanent");
+
+    const regularPolicy = (
+      await db.pg.query<{ data_retention_policy: string }>(
+        `SELECT data_retention_policy FROM public.households WHERE id = $1`,
+        [regularHh]
+      )
+    ).rows[0]!.data_retention_policy;
+    expect(regularPolicy).toBe("6m");
+
+    // Founder cleanup skips permanently
+    const skipRes = (
+      await db.queryAsUser<{ res: { skipped: boolean; deleted_count: number } }>(
+        FOUNDER_ID,
+        `SELECT public.rpc_enforce_data_retention($1, now()) AS res`,
+        [founderHh]
+      )
+    ).rows[0]!.res;
+    expect(skipRes.skipped).toBe(true);
+    expect(skipRes.deleted_count).toBe(0);
+
+    // Seed an old read notification (10 months old) and a recent read notification (1 month old)
+    await db.pg.query(
+      `INSERT INTO public.notifications (household_id, user_id, category, title, body, is_read, created_at)
+       VALUES
+         ($1, $2, 'system', 'Old Alert', 'Should prune', true, now() - interval '10 months'),
+         ($1, $2, 'system', 'Recent Alert', 'Should stay', true, now() - interval '1 month')`,
+      [regularHh, REGULAR_ID]
+    );
+
+    const cleanRes = (
+      await db.queryAsUser<{ res: { skipped: boolean; deleted_count: number } }>(
+        REGULAR_ID,
+        `SELECT public.rpc_enforce_data_retention($1, now()) AS res`,
+        [regularHh]
+      )
+    ).rows[0]!.res;
+    expect(cleanRes.skipped).toBe(false);
+    expect(cleanRes.deleted_count).toBe(1);
+
+    const remaining = await db.pg.query<{ title: string }>(
+      `SELECT title FROM public.notifications WHERE household_id = $1`,
+      [regularHh]
+    );
+    const titles = remaining.rows.map((r) => r.title);
+    expect(titles).toContain("Recent Alert");
+    expect(titles).not.toContain("Old Alert");
+  });
+});

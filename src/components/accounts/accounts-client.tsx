@@ -104,6 +104,8 @@ const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
   mobile_money: "Mobile Money",
   topup_card: "Topup Card",
   credit_card: "Credit Card",
+  payment_platform: "Payment Platform (Stripe, PayPal…)",
+  business_account: "Side Business Account",
   crypto: "Crypto Wallet",
   other: "Other Account",
 };
@@ -703,6 +705,16 @@ export function AccountsClient({
                           setAccType(next);
                           if (next === "crypto") {
                             setAccCurrency(declaredCryptos?.[0] ?? "BTC");
+                            setAccIcon("crypto_btc");
+                          } else if (next === "payment_platform") {
+                            if (isCryptoCurrency(accCurrency)) setAccCurrency(baseCurrency);
+                            setAccIcon("plat_stripe");
+                          } else if (next === "business_account") {
+                            if (isCryptoCurrency(accCurrency)) setAccCurrency(baseCurrency);
+                            setAccIcon("plat_business");
+                          } else if (next === "mobile_money") {
+                            if (isCryptoCurrency(accCurrency)) setAccCurrency(baseCurrency);
+                            setAccIcon("mobile");
                           } else if (isCryptoCurrency(accCurrency)) {
                             setAccCurrency(baseCurrency);
                           }
@@ -807,7 +819,24 @@ export function AccountsClient({
                   ) : null}
                   <div className="space-y-1.5">
                     <Label>Icon</Label>
-                    <IconPicker value={accIcon} onChange={setAccIcon} defaultCategory="finance" />
+                    <IconPicker
+                      key={accType}
+                      value={accIcon}
+                      onChange={setAccIcon}
+                      countryCode={countryCode}
+                      hideCrypto={hideCrypto}
+                      defaultCategory={
+                        accType === "payment_platform" || accType === "business_account"
+                          ? "platforms"
+                          : accType === "mobile_money"
+                            ? "mobile_money"
+                            : accType === "crypto"
+                              ? "crypto"
+                              : accType === "bank"
+                                ? "local_banks"
+                                : "finance"
+                      }
+                    />
                   </div>
                   <DialogFooter>
                     <Button type="submit" disabled={busy}>
@@ -1176,7 +1205,23 @@ export function AccountsClient({
             ) : null}
             <div className="space-y-1.5">
               <Label>Icon</Label>
-              <IconPicker value={editIcon} onChange={setEditIcon} defaultCategory="finance" />
+              <IconPicker
+                value={editIcon}
+                onChange={setEditIcon}
+                countryCode={countryCode}
+                hideCrypto={hideCrypto}
+                defaultCategory={
+                  editType === "payment_platform" || editType === "business_account"
+                    ? "platforms"
+                    : editType === "mobile_money"
+                      ? "mobile_money"
+                      : editType === "crypto"
+                        ? "crypto"
+                        : editType === "bank"
+                          ? "local_banks"
+                          : "finance"
+                }
+              />
             </div>
             <DialogFooter>
               <Button type="submit" disabled={busy}>

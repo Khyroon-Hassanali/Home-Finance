@@ -1,5 +1,6 @@
 import type { HouseholdRole } from "@/lib/auth/permissions";
 import type { HouseholdModules } from "@/lib/household/modules";
+import type { DataRetentionPolicy } from "@/lib/household/retention";
 
 export type FinancialAccountType =
   | "bank"
@@ -9,6 +10,8 @@ export type FinancialAccountType =
   | "mobile_money"
   | "topup_card"
   | "credit_card"
+  | "payment_platform"
+  | "business_account"
   | "other"
   | "crypto";
 
@@ -105,6 +108,7 @@ export interface Household {
   declared_cryptos?: string[];
   country_code?: string;
   require_bank_charges?: boolean;
+  data_retention_policy?: DataRetentionPolicy;
   hidden_features?: {
     hide_crypto?: boolean;
     hide_fx?: boolean;

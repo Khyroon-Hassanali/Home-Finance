@@ -39,7 +39,7 @@ export default async function SettingsPage() {
     supabase
       .from("households")
       .select(
-        "id, name, base_currency, country_code, require_bank_charges, hidden_features, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules, declared_currencies, declared_cryptos, declared_assets"
+        "id, name, base_currency, country_code, require_bank_charges, data_retention_policy, hidden_features, budget_start_day, expected_salary_day, shared_savings_approvals, daily_reconciliation_time, enabled_modules, declared_currencies, declared_cryptos, declared_assets"
       )
       .eq("id", hid)
       .single(),
@@ -198,6 +198,7 @@ export default async function SettingsPage() {
           base_currency: hhRes.data?.base_currency ?? ctx.household.base_currency,
           country_code: (hhRes.data?.country_code as string | undefined) ?? ctx.countryCode,
           require_bank_charges: Boolean(hhRes.data?.require_bank_charges ?? ctx.requireBankCharges),
+          data_retention_policy: (hhRes.data?.data_retention_policy as string | undefined) ?? ctx.dataRetentionPolicy,
           hidden_features: ctx.hiddenFeatures,
           budget_start_day: Number(hhRes.data?.budget_start_day ?? 1),
           expected_salary_day: Number(hhRes.data?.expected_salary_day ?? 25),

@@ -1,4 +1,4 @@
-export const APP_VERSION = "2.50";
+export const APP_VERSION = "2.60";
 
 export interface ChangelogEntry {
   version: string;
@@ -10,10 +10,23 @@ export interface ChangelogEntry {
 
 export const CHANGELOG_ENTRIES: ChangelogEntry[] = [
   {
+    version: "2.60",
+    date: "2026-12-29",
+    title: "Location-Aware Icons, Side-Business Platforms & Data Retention",
+    badge: "Latest",
+    changes: [
+      "Added Crypto icons (BTC, ETH, USDT, USDC, BNB, SOL, XRP, ADA, DOGE, TON, TRX, POL, Hardware Wallet), respecting Super Admin hide_crypto setting.",
+      "Added Muslim (Mosque, Ramadan/Eid, Zakat, Quran, Hajj, Qurbani), Christian (Cross, Church, Tithe, Bible, Christmas/Easter), and Jewish (Star of David, Menorah, Synagogue, Torah, Shabbat) icons.",
+      "Added country-aware Local Bank and Local Mobile Money icons across TZ, KE, UG, RW, US, GB, CA, AE, SA, ZA, NG, GH, IN, PH, BR, EG, PK, BD, CN, DE, FR, NL, ES, and AU.",
+      "Added 16 new household icons (Laundry, Garden, Security/CCTV, Solar, Helper/Nanny, Plumbing, AC/Heating, Kitchen, School Bus, Parking, Car Wash, Subscriptions, Wedding, Gold, Land, Storage).",
+      "Added Payment Platform (Stripe, PayPal, Wise, Payoneer, Square, Revolut, Shopify, Pesapal, Flutterwave, Paystack, Selcom, Apple Pay, Google Pay) and Side Business account types.",
+      "Added configurable Data Retention policy in Settings (3 Months, 6 Months default, 1 Year, 2 Years, 5 Years, or Permanent) with safe cleanup that always preserves immutable ledger balances.",
+    ],
+  },
+  {
     version: "2.50",
     date: "2026-12-29",
     title: "Automated Bank Charges, Movable Dividers & Live Notifications",
-    badge: "Latest",
     changes: [
       "Added automated monthly bank charge toggle, amount, and deduction day (1–31 with month-end clamping) on accounts.",
       "Added movable labeled/hairline dividers inside Customize Sidebar for both desktop and mobile navigation.",

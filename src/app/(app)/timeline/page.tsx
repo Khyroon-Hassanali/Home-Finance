@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
+import { getRetentionCutoffDate } from "@/lib/household/retention";
 import { canPerform } from "@/lib/auth/permissions";
 import {
   formatLedgerAccountName,
@@ -17,26 +18,37 @@ export default async function TimelinePage() {
 
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
+  const retentionCutoff = getRetentionCutoffDate(ctx.dataRetentionPolicy);
+
+  let txQuery = supabase
+    .from("ledger_transactions")
+    .select(
+      "id, tx_type, status, currency, amount, exchange_rate, source_ledger_account_id, destination_ledger_account_id, initiated_by, description, occurred_at"
+    )
+    .eq("household_id", hid)
+    .order("occurred_at", { ascending: false })
+    .limit(200);
+  if (retentionCutoff) {
+    txQuery = txQuery.gte("occurred_at", retentionCutoff.toISOString());
+  }
+
+  let auditQuery = supabase
+    .from("audit_logs")
+    .select("id, actor_user_id, action, entity_type, entity_id, payload, created_at")
+    .eq("household_id", hid)
+    .order("created_at", { ascending: false })
+    .limit(150);
+  if (retentionCutoff) {
+    auditQuery = auditQuery.gte("created_at", retentionCutoff.toISOString());
+  }
 
   const [txRes, accRes, auditRes, memberNames, ratesRes] = await Promise.all([
-    supabase
-      .from("ledger_transactions")
-      .select(
-        "id, tx_type, status, currency, amount, exchange_rate, source_ledger_account_id, destination_ledger_account_id, initiated_by, description, occurred_at"
-      )
-      .eq("household_id", hid)
-      .order("occurred_at", { ascending: false })
-      .limit(200),
+    txQuery,
     supabase
       .from("ledger_accounts")
       .select("id, name, kind")
       .eq("household_id", hid),
-    supabase
-      .from("audit_logs")
-      .select("id, actor_user_id, action, entity_type, entity_id, payload, created_at")
-      .eq("household_id", hid)
-      .order("created_at", { ascending: false })
-      .limit(150),
+    auditQuery,
     getHouseholdMemberNames(supabase, hid, ctx.user),
     supabase
       .from("exchange_rates")

@@ -1,6 +1,7 @@
 import { redirect } from "next/navigation";
 import { getActiveHouseholdContext } from "@/lib/auth/session";
 import { isSectionVisible } from "@/lib/household/visibility";
+import { getRetentionCutoffDate } from "@/lib/household/retention";
 import { canPerform } from "@/lib/auth/permissions";
 import { getHouseholdMemberNames } from "@/lib/household/members";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
@@ -21,6 +22,17 @@ export default async function ExpensesPage({
 
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
+  const retentionCutoff = getRetentionCutoffDate(ctx.dataRetentionPolicy);
+
+  let expQuery = supabase
+    .from("expenses")
+    .select("*, ledger_transactions(source_ledger_account_id)")
+    .eq("household_id", hid)
+    .order("occurred_at", { ascending: false })
+    .limit(100);
+  if (retentionCutoff) {
+    expQuery = expQuery.gte("occurred_at", retentionCutoff.toISOString());
+  }
 
   const [envRes, accRes, misRes, merchRes, expRes, splitsRes, rulesRes, ratesRes, memberNames] = await Promise.all([
     supabase
@@ -44,12 +56,7 @@ export default async function ExpensesPage({
       .select("name")
       .eq("household_id", hid)
       .order("name", { ascending: true }),
-    supabase
-      .from("expenses")
-      .select("*, ledger_transactions(source_ledger_account_id)")
-      .eq("household_id", hid)
-      .order("occurred_at", { ascending: false })
-      .limit(100),
+    expQuery,
     supabase
       .from("expense_splits")
       .select("expense_id, amount")
