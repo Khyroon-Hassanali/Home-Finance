@@ -242,4 +242,52 @@ describe("Migration 0025: Payment Platforms, Business Accounts & Data Retention"
     const invRows = await db.queryAsUser(FOUNDER_ID, `SELECT id FROM public.billing_invoices`);
     expect(Array.isArray(invRows.rows)).toBe(true);
   });
+
+  it("records existing physical cash savings opening balance idempotently via rpc_record_savings_opening_balance", async () => {
+    const savId = (
+      await db.queryAsUser<{ id: string }>(
+        FOUNDER_ID,
+        `SELECT public.rpc_create_savings_account($1, 'Home Safe Cash', 'TZS', 'physical_cash', 1000000, NULL, 'Physical cash kept at home', true, 1) AS id`,
+        [founderHh]
+      )
+    ).rows[0]!.id;
+
+    const tx1 = (
+      await db.queryAsUser<{ id: string }>(
+        FOUNDER_ID,
+        `SELECT public.rpc_record_savings_opening_balance($1, $2, 350000, 'Existing safe cash', 'sav-open-idem-1') AS id`,
+        [founderHh, savId]
+      )
+    ).rows[0]!.id;
+
+    // Idempotent retry returns same transaction without double-counting
+    const tx2 = (
+      await db.queryAsUser<{ id: string }>(
+        FOUNDER_ID,
+        `SELECT public.rpc_record_savings_opening_balance($1, $2, 350000, 'Existing safe cash', 'sav-open-idem-1') AS id`,
+        [founderHh, savId]
+      )
+    ).rows[0]!.id;
+    expect(tx2).toBe(tx1);
+
+    const bal = (
+      await db.queryAsUser<{ bal: string }>(
+        FOUNDER_ID,
+        `SELECT la.cached_balance::text AS bal
+         FROM public.savings_accounts sa
+         JOIN public.ledger_accounts la ON la.id = sa.ledger_account_id
+         WHERE sa.id = $1`,
+        [savId]
+      )
+    ).rows[0]!.bal;
+    expect(Number(bal)).toBe(350000);
+
+    const net = (
+      await db.pg.query<{ net: string }>(
+        `SELECT COALESCE(SUM(signed_amount), 0)::text AS net FROM public.ledger_entries WHERE transaction_id = $1`,
+        [tx1]
+      )
+    ).rows[0]!.net;
+    expect(Number(net)).toBe(0);
+  });
 });

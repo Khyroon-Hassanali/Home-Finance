@@ -1014,4 +1014,30 @@ export class FinancialEngine {
     if (error) throw new Error(error.message);
     return expenseId as string;
   }
+
+  async recordSavingsOpeningBalance(input: {
+    householdId: string;
+    savingsAccountId: string;
+    amount: number;
+    description?: string;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      savingsAccountId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      description: z.string().max(240).optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: txId, error } = await this.client.rpc("rpc_record_savings_opening_balance", {
+      p_household_id: data.householdId,
+      p_savings_account_id: data.savingsAccountId,
+      p_amount: data.amount,
+      p_description: data.description ?? "Existing savings opening balance",
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("sav-open"),
+    });
+    if (error) throw new Error(error.message);
+    return txId as string;
+  }
 }

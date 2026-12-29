@@ -122,10 +122,43 @@ export default async function SavingsPage() {
     return conv ? conv.converted.toNumber() : 0;
   };
 
-  const savingsTotalBase = savingsAccounts.reduce(
-    (sum, s) => sum + toBase(Number(s.balance), s.currency),
-    0
-  );
+  const physicalCashMap = new Map<string, number>();
+  const physicalSavingsAccounts: Array<{ id: string; name: string; currency: string; balance: string }> = [];
+
+  for (const s of savingsAccounts) {
+    if (s.savings_type === "physical_cash") {
+      const ccy = s.currency.toUpperCase();
+      physicalCashMap.set(ccy, (physicalCashMap.get(ccy) ?? 0) + Number(s.balance));
+    }
+  }
+  for (const acc of accountsRes.data ?? []) {
+    if (acc.account_type === "physical_savings") {
+      const ccy = String(acc.currency).toUpperCase();
+      const balStr = extractBal(acc.ledger_accounts);
+      physicalCashMap.set(ccy, (physicalCashMap.get(ccy) ?? 0) + Number(balStr));
+      physicalSavingsAccounts.push({
+        id: String(acc.ledger_account_id),
+        name: String(acc.name),
+        currency: ccy,
+        balance: balStr,
+      });
+    }
+  }
+
+  const physicalCashHoldings: PortfolioHoldingItem[] = Array.from(physicalCashMap.entries())
+    .filter(([, q]) => q > 0)
+    .map(([symbol, quantity]) => ({
+      symbol,
+      label: symbol,
+      quantity,
+      unitPriceInBase: symbol === baseCcy ? 1 : (liveFx.ratesToBase[symbol] ?? null),
+      worthInBase: toBase(quantity, symbol),
+    }));
+  const physicalCashTotalBase = physicalCashHoldings.reduce((sum, p) => sum + p.worthInBase, 0);
+
+  const nonPhysicalSavingsTotalBase = savingsAccounts
+    .filter((s) => s.savings_type !== "physical_cash")
+    .reduce((sum, s) => sum + toBase(Number(s.balance), s.currency), 0);
 
   const enrichedAssets: EnrichedAssetItem[] = (assetsRes.data ?? []).map((a) => {
     const qty = Number(a.quantity ?? 0);
@@ -168,14 +201,14 @@ export default async function SavingsPage() {
     if (bal <= 0) continue;
     if (isCryptoCurrency(ccy) || acc.account_type === "crypto") {
       cryptoMap.set(ccy, (cryptoMap.get(ccy) ?? 0) + bal);
-    } else if (ccy !== baseCcy) {
+    } else if (ccy !== baseCcy && acc.account_type !== "physical_savings") {
       fxMap.set(ccy, (fxMap.get(ccy) ?? 0) + bal);
     }
   }
   for (const s of savingsAccounts) {
     const ccy = s.currency.toUpperCase();
     const bal = Number(s.balance);
-    if (bal > 0 && ccy !== baseCcy && !isCryptoCurrency(ccy)) {
+    if (bal > 0 && ccy !== baseCcy && !isCryptoCurrency(ccy) && s.savings_type !== "physical_cash") {
       fxMap.set(ccy, (fxMap.get(ccy) ?? 0) + bal);
     }
   }
@@ -223,7 +256,9 @@ export default async function SavingsPage() {
         }
         hideCrypto={hideCrypto}
         hideFx={hideFx}
-        savingsTotalBase={savingsTotalBase}
+        savingsTotalBase={nonPhysicalSavingsTotalBase}
+        physicalCashTotalBase={physicalCashTotalBase}
+        physicalCashHoldings={physicalCashHoldings}
         assetsTotalBase={assetsTotalBase}
         cryptoTotalBase={cryptoTotalBase}
         fxTotalBase={fxTotalBase}
@@ -242,6 +277,7 @@ export default async function SavingsPage() {
         canExecuteWithdrawal={canPerform(ctx.membership, "execute_savings_withdrawal")}
         memberNames={memberNames}
         savingsAccounts={savingsAccounts}
+        physicalSavingsAccounts={physicalSavingsAccounts}
         fundingAccounts={(accountsRes.data ?? []).map((a) => ({
           ledger_account_id: a.ledger_account_id as string,
           name: a.name as string,

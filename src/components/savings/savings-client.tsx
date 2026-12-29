@@ -3,9 +3,11 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import Link from "next/link";
 import {
   ArrowDownToLine,
   ArrowUpFromLine,
+  Banknote,
   CheckCircle2,
   Loader2,
   Play,
@@ -99,6 +101,7 @@ interface SavingsClientProps {
   canExecuteWithdrawal: boolean;
   memberNames: Record<string, string>;
   savingsAccounts: SavingsAccountItem[];
+  physicalSavingsAccounts?: Array<{ id: string; name: string; currency: string; balance: string }>;
   fundingAccounts: FundingAccountOption[];
   withdrawalRequests: WithdrawalRequestItem[];
 }
@@ -113,6 +116,7 @@ export function SavingsClient({
   canExecuteWithdrawal,
   memberNames,
   savingsAccounts,
+  physicalSavingsAccounts = [],
   fundingAccounts,
   withdrawalRequests,
 }: SavingsClientProps) {
@@ -130,9 +134,11 @@ export function SavingsClient({
   const [requiredApprovals, setRequiredApprovals] = useState("1");
   const [description, setDescription] = useState("");
   const [savIcon, setSavIcon] = useState("piggy_bank");
+  const [openingBalance, setOpeningBalance] = useState("");
 
   // Contribute dialog
   const [contribSavings, setContribSavings] = useState<SavingsAccountItem | null>(null);
+  const [contribMode, setContribMode] = useState<"transfer" | "opening">("transfer");
   const [contribSourceId, setContribSourceId] = useState("");
   const [contribAmount, setContribAmount] = useState("");
   const [contribDesc, setContribDesc] = useState("");
@@ -229,12 +235,29 @@ export function SavingsClient({
       if (savIcon && savIcon !== "piggy_bank") {
         await supabase.from("savings_accounts").update({ icon: savIcon }).eq("id", newSavingsId);
       }
-      toast.success("Savings goal created");
+      const openAmt = Number(openingBalance || 0);
+      if (openAmt > 0) {
+        await engine.recordSavingsOpeningBalance({
+          householdId,
+          savingsAccountId: newSavingsId,
+          amount: openAmt,
+          description:
+            savingsType === "physical_cash"
+              ? `Existing physical cash savings (${name.trim()})`
+              : `Existing opening balance (${name.trim()})`,
+        });
+      }
+      toast.success(
+        openAmt > 0
+          ? "Savings goal created with existing balance"
+          : "Savings goal created"
+      );
       setCreateOpen(false);
       setName("");
       setTargetAmount("");
       setTargetDate("");
       setDescription("");
+      setOpeningBalance("");
       setSavIcon("piggy_bank");
       router.refresh();
     } catch (err) {
@@ -250,17 +273,28 @@ export function SavingsClient({
     setBusy(true);
     try {
       const engine = new FinancialEngine(createClient());
-      await engine.contributeSavings({
-        householdId,
-        savingsAccountId: contribSavings.id,
-        sourceLedgerAccountId: contribSourceId,
-        amount: Number(contribAmount),
-        description: contribDesc || `Contribution to ${contribSavings.name}`,
-      });
-      toast.success("Savings contribution posted");
+      if (contribMode === "opening") {
+        await engine.recordSavingsOpeningBalance({
+          householdId,
+          savingsAccountId: contribSavings.id,
+          amount: Number(contribAmount),
+          description: contribDesc || `Existing physical cash added to ${contribSavings.name}`,
+        });
+        toast.success("Existing cash balance added to savings");
+      } else {
+        await engine.contributeSavings({
+          householdId,
+          savingsAccountId: contribSavings.id,
+          sourceLedgerAccountId: contribSourceId,
+          amount: Number(contribAmount),
+          description: contribDesc || `Contribution to ${contribSavings.name}`,
+        });
+        toast.success("Savings contribution posted");
+      }
       setContribSavings(null);
       setContribAmount("");
       setContribDesc("");
+      setContribMode("transfer");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Contribution failed");
@@ -344,13 +378,29 @@ export function SavingsClient({
         </div>
 
         {canManageSavings ? (
-          <Dialog open={createOpen} onOpenChange={setCreateOpen}>
-            <DialogTrigger asChild>
-              <Button size="sm">
-                <Plus className="h-4 w-4" />
-                New Savings Goal
-              </Button>
-            </DialogTrigger>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setSavingsType("physical_cash");
+                setSavIcon("banknote");
+                setName("");
+                setDescription("Physical cash reserve kept at home");
+                setOpeningBalance("");
+                setCreateOpen(true);
+              }}
+            >
+              <Banknote className="h-4 w-4 text-success" />
+              Add Physical Cash Savings
+            </Button>
+            <Dialog open={createOpen} onOpenChange={setCreateOpen}>
+              <DialogTrigger asChild>
+                <Button size="sm">
+                  <Plus className="h-4 w-4" />
+                  New Savings Goal
+                </Button>
+              </DialogTrigger>
             <DialogContent>
               <DialogHeader>
                 <DialogTitle>Create Savings Account / Goal</DialogTitle>
@@ -361,7 +411,12 @@ export function SavingsClient({
               <form onSubmit={handleCreateSavings} className="space-y-4">
                 <div className="space-y-1.5">
                   <Label>Name</Label>
-                  <Input required placeholder="Emergency Fund" value={name} onChange={(e) => setName(e.target.value)} />
+                  <Input
+                    required
+                    placeholder={savingsType === "physical_cash" ? "Home Safe Cash (TZS / USD)" : "Emergency Fund"}
+                    value={name}
+                    onChange={(e) => setName(e.target.value)}
+                  />
                 </div>
                 <div className="grid grid-cols-2 gap-3">
                   <div className="space-y-1.5">
@@ -422,6 +477,20 @@ export function SavingsClient({
                   </Select>
                 </div>
                 <div className="space-y-1.5">
+                  <Label>Existing / Opening Balance (optional)</Label>
+                  <Input
+                    type="number"
+                    step="any"
+                    min="0"
+                    placeholder="e.g. 500000"
+                    value={openingBalance}
+                    onChange={(e) => setOpeningBalance(e.target.value)}
+                  />
+                  <p className="text-[11px] text-muted-foreground">
+                    Already have physical cash or savings set aside? Enter the existing amount here — it posts as an opening balance without deducting from a bank account.
+                  </p>
+                </div>
+                <div className="space-y-1.5">
                   <Label>Description (optional)</Label>
                   <Input value={description} onChange={(e) => setDescription(e.target.value)} placeholder="6 months household living reserve" />
                 </div>
@@ -432,12 +501,13 @@ export function SavingsClient({
                 <DialogFooter>
                   <Button type="submit" disabled={busy}>
                     {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}
-                    Create Savings Goal
+                    {savingsType === "physical_cash" ? "Save Physical Cash Savings" : "Create Savings Goal"}
                   </Button>
                 </DialogFooter>
               </form>
             </DialogContent>
           </Dialog>
+          </div>
         ) : null}
       </div>
 
@@ -478,10 +548,18 @@ export function SavingsClient({
                         </CardDescription>
                       </div>
                     </div>
-                    <Badge variant="info" className="gap-1">
-                      <ShieldCheck className="h-3 w-3" />
-                      {sav.required_approvals} appr.
-                    </Badge>
+                    <div className="flex flex-col items-end gap-1 shrink-0">
+                      <Badge variant="info" className="gap-1">
+                        <ShieldCheck className="h-3 w-3" />
+                        {sav.required_approvals} appr.
+                      </Badge>
+                      {sav.savings_type === "physical_cash" ? (
+                        <Badge variant="success" className="gap-1 text-[10px]">
+                          <Banknote className="h-3 w-3" />
+                          Physical Cash
+                        </Badge>
+                      ) : null}
+                    </div>
                   </div>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -507,14 +585,21 @@ export function SavingsClient({
                     <Button
                       size="sm"
                       className="flex-1"
-                      disabled={sameCcyAccounts.length === 0}
+                      disabled={sameCcyAccounts.length === 0 && !canManageSavings}
                       onClick={() => {
                         setContribSavings(sav);
+                        setContribMode(
+                          sameCcyAccounts.length === 0 || sav.savings_type === "physical_cash"
+                            ? "opening"
+                            : "transfer"
+                        );
                         setContribSourceId(sameCcyAccounts[0]?.ledger_account_id ?? "");
                       }}
                     >
                       <ArrowDownToLine className="h-3.5 w-3.5" />
-                      Contribute
+                      {sav.savings_type === "physical_cash" && sameCcyAccounts.length === 0
+                        ? "Add Cash"
+                        : "Contribute"}
                     </Button>
                     {canRequestWithdrawal && bal > 0 && sameCcyAccounts.length > 0 ? (
                       <Button
@@ -537,6 +622,42 @@ export function SavingsClient({
           })}
         </div>
       )}
+
+      {/* Physical Savings Accounts created on /accounts */}
+      {physicalSavingsAccounts.length > 0 ? (
+        <Card>
+          <CardHeader className="flex flex-row items-center justify-between gap-2 pb-3">
+            <div>
+              <CardTitle className="text-base flex items-center gap-2">
+                <Banknote className="h-4 w-4 text-success" />
+                Physical Savings Accounts (from Accounts)
+              </CardTitle>
+              <CardDescription>
+                Physical cash savings accounts tracked inside your Accounts ledger.
+              </CardDescription>
+            </div>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/accounts">Manage Accounts</Link>
+            </Button>
+          </CardHeader>
+          <CardContent className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+            {physicalSavingsAccounts.map((acc) => (
+              <div
+                key={acc.id}
+                className="flex items-center justify-between rounded-xl border border-border bg-secondary/25 px-3.5 py-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-sm font-medium truncate">{acc.name}</p>
+                  <p className="text-[11px] text-muted-foreground">{acc.currency}</p>
+                </div>
+                <span className="text-sm font-bold tabular-nums shrink-0 ml-2">
+                  {formatMoney(acc.balance, acc.currency)}
+                </span>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ) : null}
 
       {/* Withdrawal Approval & Execution Queue */}
       <Card>
@@ -672,24 +793,58 @@ export function SavingsClient({
         <DialogContent>
           <DialogHeader>
             <DialogTitle>Contribute to {contribSavings?.name}</DialogTitle>
-            <DialogDescription>Transfer funds from a matching-currency account into savings.</DialogDescription>
+            <DialogDescription>
+              Transfer from an account or record existing physical cash set aside at home.
+            </DialogDescription>
           </DialogHeader>
           <form onSubmit={handleContribute} className="space-y-4">
-            <div className="space-y-1.5">
-              <Label>Source account</Label>
-              <Select value={contribSourceId} onValueChange={setContribSourceId}>
-                <SelectTrigger><SelectValue /></SelectTrigger>
-                <SelectContent>
-                  {fundingAccounts
-                    .filter((a) => a.currency === contribSavings?.currency)
-                    .map((a) => (
-                      <SelectItem key={a.ledger_account_id} value={a.ledger_account_id}>
-                        {a.name} ({formatMoney(a.balance, a.currency)})
-                      </SelectItem>
-                    ))}
-                </SelectContent>
-              </Select>
-            </div>
+            {canManageSavings ? (
+              <div className="grid grid-cols-2 gap-1.5 rounded-lg border border-border bg-secondary/40 p-1">
+                <button
+                  type="button"
+                  onClick={() => setContribMode("transfer")}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    contribMode === "transfer"
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Transfer from Account
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setContribMode("opening")}
+                  className={`rounded-md px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer ${
+                    contribMode === "opening"
+                      ? "bg-card text-foreground shadow-xs"
+                      : "text-muted-foreground hover:text-foreground"
+                  }`}
+                >
+                  Existing Physical Cash
+                </button>
+              </div>
+            ) : null}
+            {contribMode === "transfer" ? (
+              <div className="space-y-1.5">
+                <Label>Source account</Label>
+                <Select value={contribSourceId} onValueChange={setContribSourceId}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    {fundingAccounts
+                      .filter((a) => a.currency === contribSavings?.currency)
+                      .map((a) => (
+                        <SelectItem key={a.ledger_account_id} value={a.ledger_account_id}>
+                          {a.name} ({formatMoney(a.balance, a.currency)})
+                        </SelectItem>
+                      ))}
+                  </SelectContent>
+                </Select>
+              </div>
+            ) : (
+              <p className="rounded-lg border border-border bg-accent/25 px-3 py-2 text-xs text-muted-foreground">
+                Posts a balanced opening balance against equity without deducting from any bank account.
+              </p>
+            )}
             <div className="space-y-1.5">
               <Label>Amount ({contribSavings?.currency})</Label>
               <Input type="number" step="any" min="0" required value={contribAmount} onChange={(e) => setContribAmount(e.target.value)} />

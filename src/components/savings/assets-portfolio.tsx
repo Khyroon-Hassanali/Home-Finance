@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
+  Banknote,
   Coins,
   Gem,
   Globe,
@@ -65,6 +66,8 @@ interface AssetsPortfolioProps {
   hideCrypto: boolean;
   hideFx: boolean;
   savingsTotalBase: number;
+  physicalCashTotalBase?: number;
+  physicalCashHoldings?: PortfolioHoldingItem[];
   assetsTotalBase: number;
   cryptoTotalBase: number;
   fxTotalBase: number;
@@ -82,6 +85,8 @@ export function AssetsPortfolio({
   hideCrypto,
   hideFx,
   savingsTotalBase,
+  physicalCashTotalBase = 0,
+  physicalCashHoldings = [],
   assetsTotalBase,
   cryptoTotalBase,
   fxTotalBase,
@@ -107,6 +112,7 @@ export function AssetsPortfolio({
 
   const combinedWealth =
     savingsTotalBase +
+    physicalCashTotalBase +
     assetsTotalBase +
     (hideCrypto ? 0 : cryptoTotalBase) +
     (hideFx ? 0 : fxTotalBase);
@@ -194,7 +200,7 @@ export function AssetsPortfolio({
   return (
     <div className="space-y-6">
       {/* Wealth Summary Strip in Base Currency */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         <Card className="border-primary/30 bg-accent/25">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5">
@@ -206,7 +212,24 @@ export function AssetsPortfolio({
             </CardTitle>
           </CardHeader>
           <CardContent className="text-xs text-muted-foreground">
-            Savings + Assets{!hideCrypto ? " + Crypto" : ""}{!hideFx ? " + FX" : ""} ({baseCurrency})
+            Savings + Cash + Assets{!hideCrypto ? " + Crypto" : ""}{!hideFx ? " + FX" : ""} ({baseCurrency})
+          </CardContent>
+        </Card>
+
+        <Card>
+          <CardHeader className="pb-2">
+            <CardDescription className="flex items-center gap-1.5">
+              <Banknote className="h-4 w-4 text-success" />
+              Physical Cash Savings
+            </CardDescription>
+            <CardTitle className="text-2xl font-bold tabular-nums">
+              {formatMoney(physicalCashTotalBase, baseCurrency)}
+            </CardTitle>
+          </CardHeader>
+          <CardContent className="text-xs text-muted-foreground">
+            {physicalCashHoldings.length > 0
+              ? physicalCashHoldings.map((p) => formatMoney(p.quantity, p.symbol)).join(" · ")
+              : "No physical cash savings yet"}
           </CardContent>
         </Card>
 

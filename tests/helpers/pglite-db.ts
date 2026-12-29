@@ -29,6 +29,7 @@ const MIGRATION_FILES = [
   "0024_bank_monthly_fees_and_role_nav.sql",
   "0025_payment_platforms_and_retention.sql",
   "0026_grant_assets_roles_invoices.sql",
+  "0027_savings_opening_balance.sql",
 ];
 
 export interface TestDb {
