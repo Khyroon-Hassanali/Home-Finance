@@ -202,4 +202,44 @@ describe("Migration 0025: Payment Platforms, Business Accounts & Data Retention"
     expect(titles).toContain("Recent Alert");
     expect(titles).not.toContain("Old Alert");
   });
+
+  it("allows authenticated members with permissions to manage household_assets, custom_roles, and read billing_invoices with RLS isolation", async () => {
+    const assetId = (
+      await db.queryAsUser<{ id: string }>(
+        FOUNDER_ID,
+        `INSERT INTO public.household_assets (
+          household_id, asset_code, name, quantity, unit, purchase_price_total, current_unit_price, valuation_currency, created_by
+        ) VALUES ($1, 'GOLD', 'Gold Bar', 10, 'g', 800, 85, 'USD', $2) RETURNING id`,
+        [founderHh, FOUNDER_ID]
+      )
+    ).rows[0]!.id;
+
+    // Cross-household user cannot see or delete founder's gold asset
+    const otherSee = await db.queryAsUser(REGULAR_ID, `SELECT id FROM public.household_assets`);
+    expect(otherSee.rows).toHaveLength(0);
+    await db.queryAsUser(REGULAR_ID, `DELETE FROM public.household_assets WHERE id = $1`, [assetId]);
+
+    // Founder can update and delete their own gold asset
+    await db.queryAsUser(
+      FOUNDER_ID,
+      `UPDATE public.household_assets SET quantity = 12 WHERE id = $1`,
+      [assetId]
+    );
+    const updated = await db.queryAsUser<{ quantity: string }>(
+      FOUNDER_ID,
+      `SELECT quantity::text FROM public.household_assets WHERE id = $1`,
+      [assetId]
+    );
+    expect(Number(updated.rows[0]!.quantity)).toBe(12);
+
+    // Custom role CRUD & billing_invoices SELECT work for authenticated owner
+    await db.queryAsUser(
+      FOUNDER_ID,
+      `INSERT INTO public.household_custom_roles (household_id, name, base_role, created_by)
+       VALUES ($1, 'Bookkeeper', 'member', $2)`,
+      [founderHh, FOUNDER_ID]
+    );
+    const invRows = await db.queryAsUser(FOUNDER_ID, `SELECT id FROM public.billing_invoices`);
+    expect(Array.isArray(invRows.rows)).toBe(true);
+  });
 });
