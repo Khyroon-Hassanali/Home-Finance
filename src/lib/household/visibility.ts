@@ -53,6 +53,12 @@ export const HIDEABLE_SECTIONS: Array<{
     description: "Hide Recurring Bills & Subscriptions calendar.",
   },
   {
+    key: "debts",
+    href: "/debts",
+    label: "Debts & IOUs",
+    description: "Hide Debts, Loans & IOUs tracker.",
+  },
+  {
     key: "requests",
     href: "/requests",
     label: "Money Requests",

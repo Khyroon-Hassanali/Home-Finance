@@ -24,6 +24,7 @@ const MIGRATION_FILES = [
   "0019_comprehensive_workspace_upgrade.sql",
   "0020_allocations_icons_opening_and_names.sql",
   "0021_splits_bills_comments_tags.sql",
+  "0022_debts_networth_rules_purchases.sql",
 ];
 
 export interface TestDb {

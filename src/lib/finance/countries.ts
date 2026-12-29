@@ -124,7 +124,7 @@ export function getAvailableAccountTypesForCountry(
   options?: { includeCrypto?: boolean }
 ): FinancialAccountType[] {
   const cfg = getCountryConfig(countryCode);
-  const types: FinancialAccountType[] = ["bank", "cash_in_hand", "physical_savings"];
+  const types: FinancialAccountType[] = ["bank", "credit_card", "cash_in_hand", "physical_savings"];
   if (cfg.hasMobileMoney) types.push("mobile_money");
   if (cfg.hasTopupCard) types.push("topup_card");
   if (options?.includeCrypto !== false) types.push("crypto");

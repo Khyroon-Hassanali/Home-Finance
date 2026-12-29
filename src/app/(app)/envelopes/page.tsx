@@ -11,6 +11,10 @@ import {
   type EnvelopeListItem,
   type RecentAllocationItem,
 } from "@/components/envelopes/envelopes-client";
+import {
+  PlannedPurchasesPanel,
+  type PlannedPurchaseItem,
+} from "@/components/envelopes/planned-purchases-panel";
 import type { PaymentInterval } from "@/lib/finance/types";
 
 export default async function EnvelopesPage() {
@@ -21,7 +25,7 @@ export default async function EnvelopesPage() {
   const supabase = await createServerSupabaseClient();
   const hid = ctx.household.id;
 
-  const [periodRes, poolRes, envRes, schedRes, missionRes, memberNames] = await Promise.all([
+  const [periodRes, poolRes, envRes, schedRes, missionRes, plannedRes, memberNames] = await Promise.all([
     supabase
       .from("budget_periods")
       .select("id, name, start_date, end_date, expected_funding, actual_funding, shortfall, is_early_allocation, allocated_at")
@@ -55,6 +59,11 @@ export default async function EnvelopesPage() {
       .select("source_envelope_id, amount_withdrawn, amount_spent, amount_returned, amount_transferred_out")
       .eq("household_id", hid)
       .in("status", ["open", "partially_settled", "discrepancy"]),
+    supabase
+      .from("planned_purchases")
+      .select("*")
+      .eq("household_id", hid)
+      .order("created_at", { ascending: false }),
     getHouseholdMemberNames(supabase, hid, ctx.user),
   ]);
 
@@ -239,21 +248,44 @@ export default async function EnvelopesPage() {
     if (amt > 0) lastPeriodAllocations[String(e.id)] = amt;
   }
 
+  const envNameMap = new Map(envelopes.map((e) => [e.id, e.name]));
+  const plannedItems: PlannedPurchaseItem[] = (plannedRes.data ?? []).map((p) => ({
+    id: String(p.id),
+    name: String(p.name),
+    estimated_amount: String(p.estimated_amount),
+    currency: String(p.currency),
+    envelope_id: (p.envelope_id as string | null) ?? null,
+    envelope_name: p.envelope_id ? envNameMap.get(String(p.envelope_id)) ?? null : null,
+    priority: p.priority as PlannedPurchaseItem["priority"],
+    status: p.status as PlannedPurchaseItem["status"],
+    url: (p.url as string | null) ?? null,
+    notes: (p.notes as string | null) ?? null,
+  }));
+
   return (
-    <EnvelopesClient
-      householdId={hid}
-      baseCurrency={ctx.household.base_currency}
-      canManageEnvelopes={canPerform(ctx.membership, "manage_envelopes")}
-      canAllocateBudget={canAllocateBudget}
-      canClosePeriod={canPerform(ctx.membership, "close_budget_period")}
-      canTransfer={canPerform(ctx.membership, "transfer_funds")}
-      canReverse={canPerform(ctx.membership, "reverse_transaction") || canAllocateBudget}
-      enabledModules={ctx.enabledModules}
-      activePeriod={activePeriod}
-      cashPools={cashPools}
-      envelopes={envelopes}
-      recentAllocations={recentAllocations}
-      lastPeriodAllocations={lastPeriodAllocations}
-    />
+    <div className="space-y-8">
+      <EnvelopesClient
+        householdId={hid}
+        baseCurrency={ctx.household.base_currency}
+        canManageEnvelopes={canPerform(ctx.membership, "manage_envelopes")}
+        canAllocateBudget={canAllocateBudget}
+        canClosePeriod={canPerform(ctx.membership, "close_budget_period")}
+        canTransfer={canPerform(ctx.membership, "transfer_funds")}
+        canReverse={canPerform(ctx.membership, "reverse_transaction") || canAllocateBudget}
+        enabledModules={ctx.enabledModules}
+        activePeriod={activePeriod}
+        cashPools={cashPools}
+        envelopes={envelopes}
+        recentAllocations={recentAllocations}
+        lastPeriodAllocations={lastPeriodAllocations}
+      />
+      <PlannedPurchasesPanel
+        householdId={hid}
+        userId={ctx.user.id}
+        baseCurrency={ctx.household.base_currency}
+        envelopes={envelopes.map((e) => ({ id: e.id, name: e.name, currency: e.currency }))}
+        items={plannedItems}
+      />
+    </div>
   );
 }

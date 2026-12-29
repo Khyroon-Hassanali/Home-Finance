@@ -97,6 +97,7 @@ const ACCOUNT_TYPE_LABELS: Record<FinancialAccountType, string> = {
   physical_savings: "Physical Savings",
   mobile_money: "Mobile Money",
   topup_card: "Topup Card",
+  credit_card: "Credit Card",
   crypto: "Crypto Wallet",
   other: "Other Account",
 };

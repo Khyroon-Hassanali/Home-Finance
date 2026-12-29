@@ -45,6 +45,7 @@ export const createAccountSchema = z.object({
     "physical_savings",
     "mobile_money",
     "topup_card",
+    "credit_card",
     "other",
     "crypto",
   ]),
@@ -934,5 +935,81 @@ export class FinancialEngine {
     });
     if (error) throw new Error(error.message);
     return commentId as string;
+  }
+
+  async recordDebtPayment(input: {
+    householdId: string;
+    debtId: string;
+    amount: number;
+    interestAmount?: number;
+    sourceEnvelopeId?: string | null;
+    accountId?: string | null;
+    feeAmount?: number;
+    notes?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      debtId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      interestAmount: nonNegativeAmountSchema.default(0),
+      sourceEnvelopeId: z.string().uuid().nullable().optional(),
+      accountId: z.string().uuid().nullable().optional(),
+      feeAmount: nonNegativeAmountSchema.default(0),
+      notes: z.string().max(240).nullable().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: paymentId, error } = await this.client.rpc("rpc_record_debt_payment", {
+      p_household_id: data.householdId,
+      p_debt_id: data.debtId,
+      p_amount: data.amount,
+      p_interest_amount: data.interestAmount,
+      p_source_envelope_id: data.sourceEnvelopeId ?? null,
+      p_account_id: data.accountId ?? null,
+      p_fee_amount: data.feeAmount,
+      p_notes: data.notes || null,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("debt"),
+    });
+    if (error) throw new Error(error.message);
+    return paymentId as string;
+  }
+
+  async recordCreditCardSpend(input: {
+    householdId: string;
+    creditCardAccountId: string;
+    spendingEnvelopeId: string;
+    reserveEnvelopeId: string;
+    amount: number;
+    description: string;
+    merchantName?: string | null;
+    category?: string | null;
+    idempotencyKey?: string;
+  }): Promise<string> {
+    const schema = z.object({
+      householdId: z.string().uuid(),
+      creditCardAccountId: z.string().uuid(),
+      spendingEnvelopeId: z.string().uuid(),
+      reserveEnvelopeId: z.string().uuid(),
+      amount: positiveAmountSchema,
+      description: z.string().trim().min(2).max(240),
+      merchantName: z.string().max(120).nullable().optional(),
+      category: z.string().max(80).nullable().optional(),
+      idempotencyKey: z.string().optional(),
+    });
+    const data = schema.parse(input);
+    const { data: expenseId, error } = await this.client.rpc("rpc_record_credit_card_spend", {
+      p_household_id: data.householdId,
+      p_credit_card_account_id: data.creditCardAccountId,
+      p_spending_envelope_id: data.spendingEnvelopeId,
+      p_reserve_envelope_id: data.reserveEnvelopeId,
+      p_amount: data.amount,
+      p_description: data.description,
+      p_merchant_name: data.merchantName || null,
+      p_category: data.category || null,
+      p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("cc"),
+    });
+    if (error) throw new Error(error.message);
+    return expenseId as string;
   }
 }

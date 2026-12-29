@@ -8,6 +8,7 @@ export type FinancialAccountType =
   | "physical_savings"
   | "mobile_money"
   | "topup_card"
+  | "credit_card"
   | "other"
   | "crypto";
 

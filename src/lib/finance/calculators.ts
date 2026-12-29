@@ -359,3 +359,161 @@ export function normalizeBillMonthlyAmount(
       return amt.dividedBy(12).toNumber();
   }
 }
+
+export interface DebtItemInput {
+  id: string;
+  name: string;
+  currentBalance: number;
+  interestRateApr: number;
+  minimumPayment: number;
+}
+
+export interface DebtPayoffResult {
+  strategy: "snowball" | "avalanche";
+  monthsToPayoff: number;
+  totalInterestPaid: number;
+  totalPaid: number;
+  payoffOrder: Array<{ id: string; name: string; payoffMonth: number }>;
+}
+
+/**
+ * Simulates Snowball (smallest balance first) vs Avalanche (highest APR first)
+ * debt payoff with rollover of freed minimum payments + extra monthly contribution.
+ */
+export function simulateDebtPayoff(
+  debts: ReadonlyArray<DebtItemInput>,
+  extraMonthlyPayment: number,
+  strategy: "snowball" | "avalanche"
+): DebtPayoffResult {
+  const state = debts
+    .filter((d) => d.currentBalance > 0)
+    .map((d) => ({
+      id: d.id,
+      name: d.name,
+      balance: Math.max(0, d.currentBalance),
+      apr: Math.max(0, d.interestRateApr),
+      minPay: Math.max(0, d.minimumPayment),
+      paidOffMonth: 0,
+    }));
+
+  if (state.length === 0) {
+    return { strategy, monthsToPayoff: 0, totalInterestPaid: 0, totalPaid: 0, payoffOrder: [] };
+  }
+
+  let totalInterest = 0;
+  let totalPaid = 0;
+  let month = 0;
+  const maxMonths = 600;
+  const baseMinTotal = state.reduce((s, d) => s + d.minPay, 0);
+  const monthlyBudget = Math.max(
+    baseMinTotal + Math.max(0, extraMonthlyPayment),
+    Math.max(0, extraMonthlyPayment) > 0 ? extraMonthlyPayment : 0
+  );
+
+  while (state.some((d) => d.balance > 0.01) && month < maxMonths) {
+    month += 1;
+    // 1. Accrue monthly interest
+    for (const d of state) {
+      if (d.balance <= 0) continue;
+      const interest = (d.balance * (d.apr / 100)) / 12;
+      d.balance += interest;
+      totalInterest += interest;
+    }
+
+    let remainingBudget = monthlyBudget > 0 ? monthlyBudget : state.reduce((s, d) => s + Math.min(d.balance, d.minPay || d.balance), 0);
+
+    // 2. Pay minimums first
+    for (const d of state) {
+      if (d.balance <= 0) continue;
+      const min = d.minPay > 0 ? d.minPay : d.balance * 0.02;
+      const pay = Math.min(d.balance, min, remainingBudget);
+      d.balance -= pay;
+      totalPaid += pay;
+      remainingBudget -= pay;
+      if (d.balance <= 0.01 && d.paidOffMonth === 0) {
+        d.balance = 0;
+        d.paidOffMonth = month;
+      }
+    }
+
+    // 3. Direct leftover budget + freed minimums using chosen strategy
+    const active = state.filter((d) => d.balance > 0.01);
+    active.sort((a, b) =>
+      strategy === "snowball"
+        ? a.balance - b.balance
+        : b.apr - a.apr || a.balance - b.balance
+    );
+
+    for (const d of active) {
+      if (remainingBudget <= 0.001) break;
+      const pay = Math.min(d.balance, remainingBudget);
+      d.balance -= pay;
+      totalPaid += pay;
+      remainingBudget -= pay;
+      if (d.balance <= 0.01 && d.paidOffMonth === 0) {
+        d.balance = 0;
+        d.paidOffMonth = month;
+      }
+    }
+  }
+
+  return {
+    strategy,
+    monthsToPayoff: month,
+    totalInterestPaid: Math.round(totalInterest * 100) / 100,
+    totalPaid: Math.round(totalPaid * 100) / 100,
+    payoffOrder: state
+      .filter((d) => d.paidOffMonth > 0)
+      .sort((a, b) => a.paidOffMonth - b.paidOffMonth)
+      .map((d) => ({ id: d.id, name: d.name, payoffMonth: d.paidOffMonth })),
+  };
+}
+
+export interface FinancialHealthMetrics {
+  savingsRatePct: number;
+  emergencyRunwayMonths: number;
+  ageOfMoneyDays: number;
+}
+
+export function computeFinancialHealthMetrics(input: {
+  monthlyIncome: number;
+  monthlySpend: number;
+  essentialMonthlyTarget: number;
+  liquidSavings: number;
+  totalLiquidCash: number;
+}): FinancialHealthMetrics {
+  const inc = Math.max(0, input.monthlyIncome);
+  const spend = Math.max(0, input.monthlySpend);
+  const savingsRatePct =
+    inc > 0 ? Math.round(((inc - spend) / inc) * 1000) / 10 : 0;
+
+  const monthlyBurn =
+    input.essentialMonthlyTarget > 0 ? input.essentialMonthlyTarget : spend;
+  const emergencyRunwayMonths =
+    monthlyBurn > 0
+      ? Math.round((Math.max(0, input.liquidSavings) / monthlyBurn) * 10) / 10
+      : 0;
+
+  const avgDailySpend = spend / 30;
+  const ageOfMoneyDays =
+    avgDailySpend > 0
+      ? Math.min(365, Math.round(Math.max(0, input.totalLiquidCash) / avgDailySpend))
+      : 0;
+
+  return { savingsRatePct, emergencyRunwayMonths, ageOfMoneyDays };
+}
+
+export function computeCashFlowForecast(input: {
+  currentLiquidCash: number;
+  monthlyIncome: number;
+  monthlySpend: number;
+  recurringBillsMonthly: number;
+}) {
+  const effectiveMonthlyOut = Math.max(input.monthlySpend, input.recurringBillsMonthly);
+  const netMonthlyCashFlow = input.monthlyIncome - effectiveMonthlyOut;
+  return {
+    netMonthlyCashFlow: Math.round(netMonthlyCashFlow * 100) / 100,
+    projected30Days: Math.round((input.currentLiquidCash + netMonthlyCashFlow) * 100) / 100,
+    projected90Days: Math.round((input.currentLiquidCash + netMonthlyCashFlow * 3) * 100) / 100,
+  };
+}

@@ -23,7 +23,7 @@ import { createServerSupabaseClient } from "@/lib/supabase/server";
 import { getHouseholdMemberNames } from "@/lib/household/members";
 import { getLiveFxRates, liveRatesToRecords } from "@/lib/finance/live-fx";
 import { consolidateFiatBalances, convertAmount, formatMoney, isCryptoCurrency } from "@/lib/finance/money";
-import { calculateScheduledFunding } from "@/lib/finance/calculators";
+import { calculateScheduledFunding, computeFinancialHealthMetrics } from "@/lib/finance/calculators";
 import type { PaymentInterval } from "@/lib/finance/types";
 import { formatDateTime, formatShortDate } from "@/lib/utils";
 
@@ -55,6 +55,7 @@ export default async function DashboardPage() {
     pendingMoneyReqRes,
     openMissionsRes,
     openDiscRes,
+    income30Res,
   ] = await Promise.all([
     supabase
       .from("financial_accounts")
@@ -127,6 +128,13 @@ export default async function DashboardPage() {
       .select("id", { count: "exact", head: true })
       .eq("household_id", hid)
       .eq("status", "open"),
+    supabase
+      .from("ledger_transactions")
+      .select("amount, currency")
+      .eq("household_id", hid)
+      .eq("tx_type", "income")
+      .eq("status", "completed")
+      .gte("occurred_at", monthWindowStartIso),
   ]);
 
   const extractBal = (rel: unknown): string => {
@@ -283,6 +291,28 @@ export default async function DashboardPage() {
     .sort((a, b) => a.daysRemaining - b.daysRemaining)
     .slice(0, 5);
 
+  const monthlyIncome = consolidateFiatBalances(
+    (income30Res.data ?? []).map((i) => ({ currency: i.currency, balance: String(i.amount) })),
+    baseCcy,
+    rates
+  ).baseTotal;
+
+  const essentialMonthlyTarget = envelopes
+    .filter((e) => e.priority === "essential" && e.currency === baseCcy)
+    .reduce((sum, e) => sum + Number(e.monthly_target || 0), 0);
+
+  const healthMetrics = computeFinancialHealthMetrics({
+    monthlyIncome: monthlyIncome.toNumber(),
+    monthlySpend: monthlySpend.toNumber(),
+    essentialMonthlyTarget,
+    liquidSavings: savingsSummary.baseTotal.toNumber(),
+    totalLiquidCash:
+      bankAndCashSummary.baseTotal.toNumber() +
+      poolSummary.baseTotal.toNumber() +
+      envelopeSummary.baseTotal.toNumber() +
+      savingsSummary.baseTotal.toNumber(),
+  });
+
   const recentTxs = txRes.data ?? [];
 
   return (
@@ -427,6 +457,32 @@ export default async function DashboardPage() {
       ) : null}
 
       {/* Sections B & E: Full-Width Swipeable Chart Stack */}
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Link href="/reports" className="rounded-xl border border-border bg-card px-4 py-3 hover:border-primary/50 transition-colors flex items-center justify-between">
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Savings Rate (30d)</p>
+            <p className={`text-lg font-bold tabular-nums ${healthMetrics.savingsRatePct >= 20 ? "text-success" : "text-foreground"}`}>
+              {healthMetrics.savingsRatePct}%
+            </p>
+          </div>
+          <Badge variant="outline" className="text-[10px]">Health</Badge>
+        </Link>
+        <Link href="/reports" className="rounded-xl border border-border bg-card px-4 py-3 hover:border-primary/50 transition-colors flex items-center justify-between">
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Emergency Runway</p>
+            <p className="text-lg font-bold tabular-nums">{healthMetrics.emergencyRunwayMonths} mo</p>
+          </div>
+          <Badge variant="outline" className="text-[10px]">Essentials</Badge>
+        </Link>
+        <Link href="/reports" className="rounded-xl border border-border bg-card px-4 py-3 hover:border-primary/50 transition-colors flex items-center justify-between">
+          <div>
+            <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Age of Money</p>
+            <p className="text-lg font-bold tabular-nums">{healthMetrics.ageOfMoneyDays} days</p>
+          </div>
+          <Badge variant="outline" className="text-[10px]">Buffer</Badge>
+        </Link>
+      </div>
+
       <DashboardCharts
         envelopeData={envelopeChartData}
         recentExpenses={recentExpensesForCharts}
