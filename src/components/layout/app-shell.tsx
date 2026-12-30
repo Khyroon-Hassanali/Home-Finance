@@ -1125,10 +1125,12 @@ export function AppShell({
             onClick={() => setAskOpen(true)}
             aria-label="Ask Vellum AI"
             title="Ask Vellum"
-            className="fixed bottom-5 right-5 z-40 inline-flex h-12 items-center gap-2 rounded-full bg-primary px-3.5 sm:px-4 text-primary-foreground shadow-lg hover:bg-primary/90 active:scale-[0.98] transition-[background-color,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+            className="fixed bottom-5 right-5 z-40 inline-flex h-11 items-center gap-2 rounded-full border border-[#A4854D] bg-[#1C1D20] px-3.5 sm:px-4 text-[#F3EDE2] shadow-lg hover:bg-[#25262A] hover:border-[#B8985E] active:scale-[0.98] transition-[background-color,border-color,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A4854D] focus-visible:ring-offset-2"
           >
-            <MessageCircle className="h-5 w-5 shrink-0" />
-            <span className="hidden sm:inline text-sm font-medium pr-0.5">Ask Vellum</span>
+            <MessageCircle className="h-4 w-4 text-[#A4854D] shrink-0" />
+            <span className="hidden sm:inline text-sm font-medium pr-0.5 text-[#F3EDE2]">
+              Ask Vellum
+            </span>
           </button>
         ) : null}
 

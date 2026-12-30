@@ -348,6 +348,17 @@ export default async function DashboardPage() {
   const setupDoneCount = setupMilestones.filter((m) => m.done).length;
   const showSetupChecklist = setupDoneCount < setupMilestones.length;
 
+  const cryptoEntries = Object.entries(cryptoSummary.cryptoByCurrency);
+  const showCryptoCard =
+    !(!ctx.isSuperAdmin && ctx.hiddenFeatures.hide_crypto) &&
+    cryptoEntries.length > 0;
+  const topCardCount =
+    1 +
+    (ctx.enabledModules.envelopes ? 1 : 0) +
+    (ctx.enabledModules.envelopes || ctx.enabledModules.budgets ? 1 : 0) +
+    (ctx.enabledModules.savings_approvals ? 1 : 0) +
+    (showCryptoCard ? 1 : 0);
+
   return (
     <div className="space-y-6">
       <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -443,10 +454,14 @@ export default async function DashboardPage() {
       ) : null}
 
       {/* Section A: Financial Overview (every card clicks through to its section) */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
+      <div
+        className={`grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 ${
+          topCardCount >= 5 ? "xl:grid-cols-5" : "xl:grid-cols-4"
+        }`}
+      >
         <Link href="/accounts" className="block group">
           <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-            <CardHeader className="pb-2">
+            <CardHeader className="px-6 pt-6 pb-2.5">
               <CardDescription className="flex items-center gap-1.5">
                 <Landmark className="h-4 w-4 text-primary" />
                 Bank &amp; Physical Accounts
@@ -455,7 +470,7 @@ export default async function DashboardPage() {
                 {formatMoney(bankAndCashSummary.baseTotal, baseCcy)}
               </CardTitle>
             </CardHeader>
-            <CardContent className="text-xs text-muted-foreground tabular-nums">
+            <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
               {Object.entries(bankAndCashSummary.byCurrency).map(([c, v]) => formatMoney(v, c)).join(" · ") || "No accounts yet"}
             </CardContent>
           </Card>
@@ -464,7 +479,7 @@ export default async function DashboardPage() {
         {ctx.enabledModules.envelopes ? (
           <Link href="/envelopes" className="block group">
             <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-              <CardHeader className="pb-2">
+              <CardHeader className="px-6 pt-6 pb-2.5">
                 <CardDescription className="flex items-center gap-1.5">
                   <Coins className="h-4 w-4 text-info" />
                   Monthly Cash Pool
@@ -473,7 +488,7 @@ export default async function DashboardPage() {
                   {formatMoney(poolSummary.baseTotal, baseCcy)}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-xs text-muted-foreground">
+              <CardContent className="px-6 pb-6 text-xs text-muted-foreground">
                 Available for envelope allocation
               </CardContent>
             </Card>
@@ -483,7 +498,7 @@ export default async function DashboardPage() {
         {ctx.enabledModules.envelopes || ctx.enabledModules.budgets ? (
           <Link href="/envelopes" className="block group">
             <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-              <CardHeader className="pb-2">
+              <CardHeader className="px-6 pt-6 pb-2.5">
                 <CardDescription className="flex items-center gap-1.5">
                   <Wallet className="h-4 w-4 text-success" />
                   {ctx.enabledModules.envelopes && ctx.enabledModules.budgets
@@ -496,7 +511,7 @@ export default async function DashboardPage() {
                   {formatMoney(envelopeSummary.baseTotal, baseCcy)}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-xs text-muted-foreground tabular-nums">
+              <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
                 {envelopes.length} active
                 {ctx.enabledModules.cash_custody
                   ? ` · Custody held: ${formatMoney(custodySummary.baseTotal, baseCcy)}`
@@ -509,7 +524,7 @@ export default async function DashboardPage() {
         {ctx.enabledModules.savings_approvals ? (
           <Link href="/savings" className="block group">
             <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-              <CardHeader className="pb-2">
+              <CardHeader className="px-6 pt-6 pb-2.5">
                 <CardDescription className="flex items-center gap-1.5">
                   <PiggyBank className="h-4 w-4 text-warning" />
                   Total Savings
@@ -518,56 +533,62 @@ export default async function DashboardPage() {
                   {formatMoney(savingsSummary.baseTotal, baseCcy)}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="text-xs text-muted-foreground tabular-nums">
+              <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
                 Spent 7d: {formatMoney(weeklySpend, baseCcy)} · 30d: {formatMoney(monthlySpend, baseCcy)}
+              </CardContent>
+            </Card>
+          </Link>
+        ) : null}
+
+        {showCryptoCard ? (
+          <Link href="/savings" className="block group">
+            <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
+              <CardHeader className="px-6 pt-6 pb-2.5">
+                <CardDescription className="flex items-center gap-1.5">
+                  <Coins className="h-4 w-4 text-[#A4854D]" />
+                  Crypto Holdings
+                </CardDescription>
+                <CardTitle className="text-2xl font-bold tabular-nums">
+                  {formatMoney(cryptoEntries[0]![1], cryptoEntries[0]![0])}
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
+                {cryptoEntries.length > 1
+                  ? `${cryptoEntries
+                      .slice(1)
+                      .map(([c, v]) => formatMoney(v, c))
+                      .join(" · ")} · Segregated`
+                  : "Segregated from fiat"}
               </CardContent>
             </Card>
           </Link>
         ) : null}
       </div>
 
-      {!(!ctx.isSuperAdmin && ctx.hiddenFeatures.hide_crypto) &&
-      Object.keys(cryptoSummary.cryptoByCurrency).length > 0 ? (
-        <Link href="/savings" className="block group">
-          <Card className="dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-sm font-semibold">Crypto Holdings (Segregated)</CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-wrap gap-2">
-              {Object.entries(cryptoSummary.cryptoByCurrency).map(([c, v]) => (
-                <Badge key={c} variant="outline" className="px-3 py-1.5 text-sm tabular-nums">
-                  {formatMoney(v, c)}
-                </Badge>
-              ))}
-            </CardContent>
-          </Card>
-        </Link>
-      ) : null}
-
       {/* Sections B & E: Full-Width Swipeable Chart Stack */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
         <Link
           href="/reports"
-          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-4 py-3.5 hover:border-primary/50 transition-colors"
+          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-5 py-4 hover:border-primary/50 transition-colors"
         >
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Savings Rate (30d)</p>
-          <p className={`mt-1 text-xl font-bold tabular-nums ${healthMetrics.savingsRatePct >= 20 ? "text-success" : "text-foreground"}`}>
+          <p className={`mt-1.5 text-xl font-bold tabular-nums ${healthMetrics.savingsRatePct >= 20 ? "text-success" : "text-foreground"}`}>
             {healthMetrics.savingsRatePct}%
           </p>
         </Link>
         <Link
           href="/reports"
-          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-4 py-3.5 hover:border-primary/50 transition-colors"
+          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-5 py-4 hover:border-primary/50 transition-colors"
         >
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Emergency Runway</p>
-          <p className="mt-1 text-xl font-bold tabular-nums">{healthMetrics.emergencyRunwayMonths} mo</p>
+          <p className="mt-1.5 text-xl font-bold tabular-nums">{healthMetrics.emergencyRunwayMonths} mo</p>
         </Link>
         <Link
           href="/reports"
-          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-4 py-3.5 hover:border-primary/50 transition-colors"
+          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-5 py-4 hover:border-primary/50 transition-colors"
         >
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Age of Money</p>
-          <p className="mt-1 text-xl font-bold tabular-nums">{healthMetrics.ageOfMoneyDays} days</p>
+          <p className="mt-1.5 text-xl font-bold tabular-nums">{healthMetrics.ageOfMoneyDays} days</p>
         </Link>
       </div>
 
@@ -578,7 +599,7 @@ export default async function DashboardPage() {
       />
 
       {/* Sections C, D, F, G */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2 dark:bg-[#1A1B1E] dark:border-[#2A2824]">
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
@@ -683,7 +704,7 @@ export default async function DashboardPage() {
       </div>
 
       {/* Member Custody & Top Merchants + Recent Activity */}
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card className="dark:bg-[#1A1B1E] dark:border-[#2A2824]">
           <CardHeader>
             <CardTitle>Member Cash Custody</CardTitle>
