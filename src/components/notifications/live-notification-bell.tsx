@@ -84,7 +84,43 @@ export function LiveNotificationBell({
           void refreshCount();
         }
       )
+      .on(
+        "postgres_changes",
+        {
+          event: "DELETE",
+          schema: "public",
+          table: "notifications",
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void refreshCount();
+        }
+      )
       .subscribe();
+
+    // Run once-per-day on-demand reminder sync (no external cron required)
+    const todayKey = new Date().toISOString().slice(0, 10);
+    const syncStorageKey = `vellum_notif_sync:${householdId}:${todayKey}`;
+    let alreadySyncedToday = false;
+    try {
+      alreadySyncedToday = sessionStorage.getItem(syncStorageKey) === "1";
+    } catch {
+      alreadySyncedToday = false;
+    }
+
+    if (!alreadySyncedToday) {
+      try {
+        sessionStorage.setItem(syncStorageKey, "1");
+      } catch {
+        // Ignore storage errors
+      }
+      void supabase
+        .rpc("rpc_sync_household_reminders", { p_household_id: householdId })
+        .then(
+          () => refreshCount(),
+          () => undefined
+        );
+    }
 
     function onFocus() {
       const now = Date.now();

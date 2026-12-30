@@ -32,6 +32,7 @@ const MIGRATION_FILES = [
   "0027_savings_opening_balance.sql",
   "0028_member_record_income_permission.sql",
   "0029_security_and_index_hardening.sql",
+  "0030_live_notifications_and_reminder_sync.sql",
 ];
 
 export interface TestDb {
@@ -126,6 +127,7 @@ export async function createTestDb(): Promise<TestDb> {
     REVOKE EXECUTE ON FUNCTION public.ensure_system_ledger_account(uuid, public.ledger_account_kind, text) FROM authenticated;
     REVOKE EXECUTE ON FUNCTION public.ensure_custody_ledger_account(uuid, uuid, text) FROM authenticated;
     REVOKE EXECUTE ON FUNCTION public.set_household_default_retention() FROM authenticated;
+    REVOKE EXECUTE ON FUNCTION public.notify_on_ledger_transaction() FROM authenticated;
     REVOKE TRUNCATE, REFERENCES, TRIGGER ON ALL TABLES IN SCHEMA public FROM authenticated;
     REVOKE INSERT, UPDATE, DELETE ON public.ledger_transactions, public.ledger_entries, public.audit_logs FROM authenticated;
   `);

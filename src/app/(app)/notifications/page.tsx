@@ -9,6 +9,14 @@ export default async function NotificationsPage() {
 
   const supabase = await createServerSupabaseClient();
 
+  try {
+    await supabase.rpc("rpc_sync_household_reminders", {
+      p_household_id: ctx.household.id,
+    });
+  } catch {
+    // Non-blocking reminder sync
+  }
+
   const [notifsRes, prefsRes] = await Promise.all([
     supabase
       .from("notifications")
