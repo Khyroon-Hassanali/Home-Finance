@@ -200,7 +200,7 @@ export function AssetsPortfolio({
   return (
     <div className="space-y-6">
       {/* Wealth Summary Strip in Base Currency */}
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 md:gap-4 lg:grid-cols-3 xl:grid-cols-5">
         <Card className="border-primary/30 bg-accent/25">
           <CardHeader className="pb-2">
             <CardDescription className="flex items-center gap-1.5">

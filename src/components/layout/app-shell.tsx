@@ -16,6 +16,8 @@ import {
   ArrowLeftRight,
   ScrollText,
   BarChart3,
+  Bell,
+  LayoutGrid,
   Settings,
   CreditCard,
   ChevronsUpDown,
@@ -203,6 +205,7 @@ export function AppShell({
   const [askOpen, setAskOpen] = useState(false);
   const [changelogOpen, setChangelogOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const [customizeOpen, setCustomizeOpen] = useState(false);
   const [sidebarConfig, setSidebarConfig] = useState<SidebarConfig>(() => ({
     order: userSettings?.sidebar_config?.order ?? [],
@@ -241,6 +244,7 @@ export function AppShell({
 
   useEffect(() => {
     setMobileMenuOpen(false);
+    setMoreOpen(false);
   }, [pathname]);
 
   async function persistSidebarConfig(next: SidebarConfig) {
@@ -398,6 +402,71 @@ export function AppShell({
     }
     return cleaned;
   }, [dashboardNavItem, customizableEntries, userHiddenSet]);
+
+  const mobilePrimaryTabs = useMemo(() => {
+    const byHref = new Map(availableNavItems.map((i) => [i.href, i]));
+    const thirdCandidate = byHref.has("/envelopes")
+      ? byHref.get("/envelopes")!
+      : byHref.get("/expenses");
+    const desired = [
+      byHref.get("/dashboard"),
+      byHref.get("/timeline"),
+      thirdCandidate,
+      byHref.get("/accounts"),
+    ];
+    const picked: Array<{
+      href: string;
+      label: string;
+      icon: typeof LayoutDashboard;
+    }> = [];
+    const seen = new Set<string>();
+    for (const item of desired) {
+      if (!item || seen.has(item.href)) continue;
+      seen.add(item.href);
+      let label = item.label;
+      if (item.href === "/dashboard") label = "Overview";
+      else if (item.href === "/envelopes") {
+        label = !enabledModules.envelopes && enabledModules.budgets ? "Budgets" : "Envelopes";
+      }
+      picked.push({ href: item.href, label, icon: item.icon });
+    }
+    // Fill up to 4 tabs if any core route was hidden by role permissions
+    if (picked.length < 4) {
+      for (const item of availableNavItems) {
+        if (picked.length >= 4) break;
+        if (seen.has(item.href) || userHiddenSet.has(item.href)) continue;
+        seen.add(item.href);
+        picked.push({ href: item.href, label: item.label, icon: item.icon });
+      }
+    }
+    return picked;
+  }, [availableNavItems, enabledModules.budgets, enabledModules.envelopes, userHiddenSet]);
+
+  const mobilePrimaryHrefSet = useMemo(
+    () => new Set(mobilePrimaryTabs.map((t) => t.href)),
+    [mobilePrimaryTabs]
+  );
+
+  const mobileSecondaryItems = useMemo(
+    () =>
+      availableNavItems.filter(
+        (item) => !mobilePrimaryHrefSet.has(item.href) && !userHiddenSet.has(item.href)
+      ),
+    [availableNavItems, mobilePrimaryHrefSet, userHiddenSet]
+  );
+
+  const isSecondaryRouteActive = useMemo(() => {
+    if (
+      pathname.startsWith("/settings") ||
+      pathname.startsWith("/notifications") ||
+      pathname.startsWith("/billing")
+    ) {
+      return true;
+    }
+    return mobileSecondaryItems.some(
+      (item) => pathname === item.href || pathname.startsWith(`${item.href}/`)
+    );
+  }, [mobileSecondaryItems, pathname]);
 
   function moveEntry(entryKey: string, delta: -1 | 1) {
     const keys = customizableEntries.map((e) => e.key);
@@ -707,9 +776,9 @@ export function AppShell({
         </div>
       </aside>
 
-      {/* Mobile Slide-Over Sidebar Drawer (triggered by tapping top-left Vellum logo) */}
+      {/* Tablet Slide-Over Sidebar Drawer (phones use bottom nav + More sheet) */}
       {mobileMenuOpen ? (
-        <div className="fixed inset-0 z-50 lg:hidden flex">
+        <div className="fixed inset-0 z-50 hidden md:flex lg:hidden">
           <div
             className="fixed inset-0 bg-black/50 backdrop-blur-[1px]"
             onClick={() => setMobileMenuOpen(false)}
@@ -789,18 +858,21 @@ export function AppShell({
           collapsed ? "lg:pl-16" : "lg:pl-64"
         )}
       >
-        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-2 border-b border-border/80 bg-card/85 backdrop-blur-md px-3 sm:px-6">
-          {/* Left: Mobile Logo Drawer Trigger + Household name */}
+        <header className="sticky top-0 z-30 flex h-14 sm:h-16 items-center justify-between gap-2 border-b border-border/80 bg-card/85 backdrop-blur-md px-4 md:px-6">
+          {/* Left: Tablet Logo Drawer Trigger + Mobile Mark + Household name */}
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             <button
               type="button"
               onClick={() => setMobileMenuOpen(true)}
               aria-label="Open navigation menu"
-              className="lg:hidden inline-flex items-center gap-1 rounded-lg p-1 hover:bg-secondary transition-colors shrink-0 cursor-pointer"
+              className="hidden md:inline-flex lg:hidden items-center gap-1 rounded-lg p-1 hover:bg-secondary transition-colors shrink-0 cursor-pointer"
             >
               <Menu className="h-4 w-4 text-muted-foreground" />
               <VellumMark className="h-7 w-7 shrink-0" />
             </button>
+            <div className="md:hidden shrink-0">
+              <VellumMark className="h-7 w-7" />
+            </div>
             <div className="min-w-0">
               <p className="text-sm font-semibold truncate">{householdName}</p>
               <p className="hidden sm:block text-[11px] text-muted-foreground truncate">
@@ -821,7 +893,7 @@ export function AppShell({
                   aria-label="Quick add expense or income"
                   title="Quick add expense or income"
                   className={cn(
-                    "inline-flex h-9 w-9 items-center justify-center bg-primary text-primary-foreground shadow-sm transition-all hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+                    "inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center bg-primary text-primary-foreground shadow-sm transition-all hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
                     circleShape
                   )}
                 >
@@ -892,7 +964,7 @@ export function AppShell({
                   aria-label="Open account menu"
                   title={userName || userEmail}
                   className={cn(
-                    "inline-flex h-9 w-9 overflow-hidden items-center justify-center bg-primary/15 text-xs font-bold text-primary ring-1 ring-border transition-all hover:ring-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
+                    "inline-flex h-11 w-11 md:h-9 md:w-9 overflow-hidden items-center justify-center bg-primary/15 text-xs font-bold text-primary ring-1 ring-border transition-all hover:ring-primary/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
                     circleShape
                   )}
                 >
@@ -1111,27 +1183,198 @@ export function AppShell({
 
         <main
           className={cn(
-            "flex-1 p-4 sm:p-6 pb-24 w-full mx-auto transition-[max-width] duration-150",
+            "flex-1 px-4 pt-4 pb-36 md:p-6 md:pb-24 w-full mx-auto transition-[max-width] duration-150",
             collapsed ? "max-w-none" : "max-w-7xl"
           )}
         >
           {children}
         </main>
 
-        {/* Bottom-right floating AI chat assistant (clear of page content via pb-24) */}
+        {/* Bottom-right floating AI chat assistant (clears 64px mobile bottom nav bar) */}
         {!askOpen ? (
           <button
             type="button"
             onClick={() => setAskOpen(true)}
             aria-label="Ask Vellum AI"
             title="Ask Vellum"
-            className="fixed bottom-5 right-5 z-40 inline-flex h-11 items-center gap-2 rounded-full border border-[#A4854D] bg-[#1C1D20] px-3.5 sm:px-4 text-[#F3EDE2] shadow-lg hover:bg-[#25262A] hover:border-[#B8985E] active:scale-[0.98] transition-[background-color,border-color,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A4854D] focus-visible:ring-offset-2"
+            className="fixed right-4 bottom-[calc(4.75rem+env(safe-area-inset-bottom))] md:bottom-5 md:right-5 z-40 inline-flex h-11 min-h-[44px] min-w-[44px] items-center justify-center gap-2 rounded-full border border-[#A4854D] bg-[#1C1D20] px-3.5 sm:px-4 text-[#F3EDE2] shadow-lg hover:bg-[#25262A] hover:border-[#B8985E] active:scale-[0.98] transition-[background-color,border-color,transform,box-shadow] duration-150 cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#A4854D] focus-visible:ring-offset-2"
           >
             <MessageCircle className="h-4 w-4 text-[#A4854D] shrink-0" />
             <span className="hidden sm:inline text-sm font-medium pr-0.5 text-[#F3EDE2]">
               Ask Vellum
             </span>
           </button>
+        ) : null}
+
+        {/* Mobile Fixed Bottom Navigation Bar (< 768px) */}
+        <nav
+          aria-label="Primary mobile navigation"
+          className="fixed inset-x-0 bottom-0 z-40 md:hidden border-t border-border bg-card dark:border-[#2A2824] dark:bg-[#141517] pb-[env(safe-area-inset-bottom)]"
+        >
+          <div className="grid h-16 grid-cols-5 items-stretch">
+            {mobilePrimaryTabs.map((tab) => {
+              const Icon = tab.icon;
+              const active = pathname === tab.href || pathname.startsWith(`${tab.href}/`);
+              return (
+                <Link
+                  key={tab.href}
+                  href={tab.href}
+                  onClick={() => setMoreOpen(false)}
+                  className={cn(
+                    "relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 text-[11px] font-medium transition-colors",
+                    active
+                      ? "text-primary dark:text-[#A4854D]"
+                      : "text-muted-foreground dark:text-[#8C857B] hover:text-foreground"
+                  )}
+                >
+                  {active ? (
+                    <span className="absolute top-0 left-3 right-3 h-0.5 rounded-b-full bg-primary dark:bg-[#A4854D]" />
+                  ) : null}
+                  <Icon className="h-5 w-5 shrink-0" />
+                  <span className="truncate max-w-full">{tab.label}</span>
+                </Link>
+              );
+            })}
+            <button
+              type="button"
+              onClick={() => setMoreOpen((v) => !v)}
+              aria-expanded={moreOpen}
+              aria-label="More navigation pages"
+              className={cn(
+                "relative flex flex-col items-center justify-center gap-1 min-h-[44px] px-1 text-[11px] font-medium transition-colors cursor-pointer",
+                moreOpen || isSecondaryRouteActive
+                  ? "text-primary dark:text-[#A4854D]"
+                  : "text-muted-foreground dark:text-[#8C857B] hover:text-foreground"
+              )}
+            >
+              {moreOpen || isSecondaryRouteActive ? (
+                <span className="absolute top-0 left-3 right-3 h-0.5 rounded-b-full bg-primary dark:bg-[#A4854D]" />
+              ) : null}
+              <LayoutGrid className="h-5 w-5 shrink-0" />
+              <span className="truncate max-w-full">More</span>
+            </button>
+          </div>
+        </nav>
+
+        {/* Mobile "More" Bottom-Sheet Drawer (< 768px) */}
+        {moreOpen ? (
+          <div className="md:hidden">
+            <div
+              className="fixed inset-0 z-50 bg-black/60 backdrop-blur-[2px]"
+              onClick={() => setMoreOpen(false)}
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              aria-label="More navigation"
+              className="fixed inset-x-0 bottom-0 z-50 flex max-h-[82vh] flex-col rounded-t-2xl border-t border-border bg-card dark:border-[#2A2824] dark:bg-[#141517] shadow-2xl pb-[env(safe-area-inset-bottom)]"
+            >
+              <div className="flex justify-center pt-2.5 pb-1">
+                <div className="h-1 w-10 rounded-full bg-border dark:bg-[#2A2824]" />
+              </div>
+              <div className="flex items-center justify-between gap-2 border-b border-border dark:border-[#2A2824] px-4 pb-3">
+                <div className="flex-1 min-w-0">{renderHouseholdSwitcher(false)}</div>
+                <button
+                  type="button"
+                  aria-label="Close more menu"
+                  onClick={() => setMoreOpen(false)}
+                  className="inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-lg hover:bg-secondary cursor-pointer"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
+              <div className="overflow-y-auto px-4 py-4 space-y-5">
+                {mobileSecondaryItems.length > 0 ? (
+                  <div className="space-y-2.5">
+                    <p className="text-[10px] font-semibold uppercase tracking-[0.10em] text-[#8C857B]">
+                      More Sections
+                    </p>
+                    <div className="grid grid-cols-2 gap-3">
+                      {mobileSecondaryItems.map((item) => {
+                        const Icon = item.icon;
+                        const active =
+                          pathname === item.href || pathname.startsWith(`${item.href}/`);
+                        return (
+                          <Link
+                            key={item.href}
+                            href={item.href}
+                            onClick={() => setMoreOpen(false)}
+                            className={cn(
+                              "flex min-h-[48px] items-center gap-2.5 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors",
+                              active
+                                ? "border-primary bg-accent text-accent-foreground dark:border-[#A4854D] dark:bg-[#A4854D]/15 dark:text-[#F3EDE2]"
+                                : "border-border bg-secondary/40 text-foreground dark:border-[#2A2824] dark:bg-[#1A1B1E] hover:bg-secondary"
+                            )}
+                          >
+                            <Icon className="h-4 w-4 shrink-0 text-primary dark:text-[#A4854D]" />
+                            <span className="truncate">{item.label}</span>
+                          </Link>
+                        );
+                      })}
+                    </div>
+                  </div>
+                ) : null}
+
+                <div className="space-y-2.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.10em] text-[#8C857B]">
+                    Workspace &amp; Preferences
+                  </p>
+                  <div className="grid grid-cols-2 gap-3">
+                    <Link
+                      href="/notifications"
+                      onClick={() => setMoreOpen(false)}
+                      className={cn(
+                        "flex min-h-[48px] items-center gap-2.5 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors",
+                        pathname.startsWith("/notifications")
+                          ? "border-primary bg-accent text-accent-foreground dark:border-[#A4854D] dark:bg-[#A4854D]/15 dark:text-[#F3EDE2]"
+                          : "border-border bg-secondary/40 text-foreground dark:border-[#2A2824] dark:bg-[#1A1B1E] hover:bg-secondary"
+                      )}
+                    >
+                      <Bell className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate">Notifications</span>
+                    </Link>
+                    <Link
+                      href="/settings"
+                      onClick={() => setMoreOpen(false)}
+                      className={cn(
+                        "flex min-h-[48px] items-center gap-2.5 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors",
+                        pathname.startsWith("/settings")
+                          ? "border-primary bg-accent text-accent-foreground dark:border-[#A4854D] dark:bg-[#A4854D]/15 dark:text-[#F3EDE2]"
+                          : "border-border bg-secondary/40 text-foreground dark:border-[#2A2824] dark:bg-[#1A1B1E] hover:bg-secondary"
+                      )}
+                    >
+                      <Settings className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate">Settings</span>
+                    </Link>
+                    <Link
+                      href="/settings?tab=billing"
+                      onClick={() => setMoreOpen(false)}
+                      className={cn(
+                        "flex min-h-[48px] items-center gap-2.5 rounded-xl border px-3 py-2.5 text-sm font-medium transition-colors",
+                        pathname.startsWith("/billing")
+                          ? "border-primary bg-accent text-accent-foreground dark:border-[#A4854D] dark:bg-[#A4854D]/15 dark:text-[#F3EDE2]"
+                          : "border-border bg-secondary/40 text-foreground dark:border-[#2A2824] dark:bg-[#1A1B1E] hover:bg-secondary"
+                      )}
+                    >
+                      <CreditCard className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate">Billing &amp; Plan</span>
+                    </Link>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setMoreOpen(false);
+                        setCustomizeOpen(true);
+                      }}
+                      className="flex min-h-[48px] items-center gap-2.5 rounded-xl border border-border bg-secondary/40 px-3 py-2.5 text-left text-sm font-medium text-foreground dark:border-[#2A2824] dark:bg-[#1A1B1E] hover:bg-secondary transition-colors cursor-pointer"
+                    >
+                      <SlidersHorizontal className="h-4 w-4 shrink-0 text-muted-foreground" />
+                      <span className="truncate">Customize Nav</span>
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
         ) : null}
 
         <QuickEntryDialog
@@ -1186,7 +1429,7 @@ export function AppShell({
                     placeholder="Divider label (optional, e.g. Planning)"
                     value={newDividerLabel}
                     onChange={(e) => setNewDividerLabel(e.target.value)}
-                    className="h-9 text-sm"
+                    className="h-11 md:h-9 text-base md:text-sm"
                     onKeyDown={(e) => {
                       if (e.key === "Enter") {
                         e.preventDefault();
@@ -1194,7 +1437,7 @@ export function AppShell({
                       }
                     }}
                   />
-                  <Button type="button" variant="outline" size="sm" className="h-9 shrink-0" onClick={addDivider}>
+                  <Button type="button" variant="outline" size="sm" className="h-11 md:h-9 shrink-0" onClick={addDivider}>
                     <Minus className="h-3.5 w-3.5" />
                     Add Divider
                   </Button>
@@ -1349,7 +1592,7 @@ export function AppShell({
                       Choose which user type should not see specific sections. Owners / Super Admins always keep full access.
                     </p>
                     <Select value={selectedRoleKey} onValueChange={setSelectedRoleKey}>
-                      <SelectTrigger className="h-9">
+                      <SelectTrigger className="h-11 md:h-9">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>

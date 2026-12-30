@@ -416,7 +416,7 @@ export function DebtsClient({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="space-y-1.5">
                     <Label>APR (%)</Label>
                     <Input type="number" step="any" min="0" value={apr} onChange={(e) => setApr(e.target.value)} />
@@ -449,11 +449,11 @@ export function DebtsClient({
       </div>
 
       {/* KPIs */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Total We Owe</CardDescription>
-            <CardTitle className="text-2xl tabular-nums text-destructive">
+            <CardTitle className="text-lg sm:text-2xl tabular-nums text-destructive">
               {formatMoney(totalOwedBase, baseCurrency)}
             </CardTitle>
           </CardHeader>
@@ -461,7 +461,7 @@ export function DebtsClient({
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Owed to Us (IOUs)</CardDescription>
-            <CardTitle className="text-2xl tabular-nums text-success">
+            <CardTitle className="text-lg sm:text-2xl tabular-nums text-success">
               {formatMoney(totalReceivableBase, baseCurrency)}
             </CardTitle>
           </CardHeader>
@@ -469,7 +469,7 @@ export function DebtsClient({
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Monthly Minimums</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
+            <CardTitle className="text-lg sm:text-2xl tabular-nums">
               {formatMoney(totalMinBase, baseCurrency)}
             </CardTitle>
           </CardHeader>

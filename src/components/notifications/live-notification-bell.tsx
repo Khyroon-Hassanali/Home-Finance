@@ -105,7 +105,7 @@ export function LiveNotificationBell({
   return (
     <Link
       href="/notifications"
-      className="relative inline-flex h-9 w-9 items-center justify-center rounded-lg hover:bg-secondary text-foreground transition-colors duration-150"
+      className="relative inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center rounded-lg hover:bg-secondary text-foreground transition-colors duration-150"
       aria-label="Notifications"
       title={unread > 0 ? `${unread} unread notifications` : "Notifications"}
     >

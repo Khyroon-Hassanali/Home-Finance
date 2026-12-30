@@ -208,12 +208,12 @@ export function DashboardCharts({
     >
       {/* Stack Controls Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center rounded-lg border border-border bg-card p-1 gap-1">
+        <div className="grid w-full grid-cols-2 sm:inline-flex sm:w-auto items-center rounded-lg border border-border bg-card p-1 gap-1">
           <button
             type="button"
             onClick={() => setActiveSlide(0)}
             className={cn(
-              "rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+              "min-h-[44px] md:min-h-0 rounded-md px-3 py-2 md:py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer",
               activeSlide === 0
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:text-foreground"
@@ -225,7 +225,7 @@ export function DashboardCharts({
             type="button"
             onClick={() => setActiveSlide(1)}
             className={cn(
-              "rounded-md px-3 py-1.5 text-xs font-medium transition-colors cursor-pointer",
+              "min-h-[44px] md:min-h-0 rounded-md px-3 py-2 md:py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer",
               activeSlide === 1
                 ? "bg-primary text-primary-foreground"
                 : "text-muted-foreground hover:text-foreground"
@@ -235,8 +235,8 @@ export function DashboardCharts({
           </button>
         </div>
 
-        <div className="flex items-center gap-2">
-          <span className="hidden sm:inline text-[11px] text-muted-foreground">
+        <div className="hidden sm:flex items-center gap-2">
+          <span className="text-[11px] text-muted-foreground">
             Swipe or use arrows to switch
           </span>
           <div className="flex items-center gap-1">
@@ -244,7 +244,7 @@ export function DashboardCharts({
               type="button"
               variant="outline"
               size="icon"
-              className="h-7 w-7"
+              className="h-11 w-11 md:h-7 md:w-7"
               aria-label="Previous chart"
               onClick={() => setActiveSlide(activeSlide === 0 ? 1 : 0)}
             >
@@ -254,7 +254,7 @@ export function DashboardCharts({
               type="button"
               variant="outline"
               size="icon"
-              className="h-7 w-7"
+              className="h-11 w-11 md:h-7 md:w-7"
               aria-label="Next chart"
               onClick={() => setActiveSlide(activeSlide === 0 ? 1 : 0)}
             >
@@ -400,9 +400,9 @@ export function DashboardCharts({
                 · Click chart or row for detailed report
               </CardDescription>
             </Link>
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex w-full sm:w-auto items-center gap-2 shrink-0">
               <Select value={range} onValueChange={(v) => setRange(v as RangeKey)}>
-                <SelectTrigger className="w-36 h-9">
+                <SelectTrigger className="w-full sm:w-36 h-11 md:h-9">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>

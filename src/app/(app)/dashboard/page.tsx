@@ -361,7 +361,7 @@ export default async function DashboardPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-3 md:flex-row md:items-center md:justify-between">
         <div>
           <h1
             className="font-serif text-2xl sm:text-3xl font-normal tracking-tight"
@@ -375,8 +375,7 @@ export default async function DashboardPage() {
         </div>
         <Button
           asChild
-          size="sm"
-          className="bg-[#A4854D] text-[#141517] font-semibold hover:bg-[#937541] shadow-sm self-start sm:self-auto"
+          className="w-full md:w-auto min-h-[44px] bg-[#A4854D] text-[#141517] font-semibold hover:bg-[#937541] shadow-sm"
         >
           <Link href="/expenses">
             <Receipt className="h-4 w-4" />
@@ -455,13 +454,13 @@ export default async function DashboardPage() {
 
       {/* Section A: Financial Overview (every card clicks through to its section) */}
       <div
-        className={`grid grid-cols-1 gap-5 sm:grid-cols-2 lg:grid-cols-3 ${
+        className={`grid grid-cols-1 gap-3 md:gap-5 sm:grid-cols-2 lg:grid-cols-3 ${
           topCardCount >= 5 ? "xl:grid-cols-5" : "xl:grid-cols-4"
         }`}
       >
         <Link href="/accounts" className="block group">
           <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-            <CardHeader className="px-6 pt-6 pb-2.5">
+            <CardHeader className="px-4 pt-4 pb-2 md:px-6 md:pt-6 md:pb-2.5">
               <CardDescription className="flex items-center gap-1.5">
                 <Landmark className="h-4 w-4 text-primary" />
                 Bank &amp; Physical Accounts
@@ -470,7 +469,7 @@ export default async function DashboardPage() {
                 {formatMoney(bankAndCashSummary.baseTotal, baseCcy)}
               </CardTitle>
             </CardHeader>
-            <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
+            <CardContent className="px-4 pb-4 md:px-6 md:pb-6 text-xs text-muted-foreground tabular-nums">
               {Object.entries(bankAndCashSummary.byCurrency).map(([c, v]) => formatMoney(v, c)).join(" · ") || "No accounts yet"}
             </CardContent>
           </Card>
@@ -479,7 +478,7 @@ export default async function DashboardPage() {
         {ctx.enabledModules.envelopes ? (
           <Link href="/envelopes" className="block group">
             <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-              <CardHeader className="px-6 pt-6 pb-2.5">
+              <CardHeader className="px-4 pt-4 pb-2 md:px-6 md:pt-6 md:pb-2.5">
                 <CardDescription className="flex items-center gap-1.5">
                   <Coins className="h-4 w-4 text-info" />
                   Monthly Cash Pool
@@ -488,7 +487,7 @@ export default async function DashboardPage() {
                   {formatMoney(poolSummary.baseTotal, baseCcy)}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="px-6 pb-6 text-xs text-muted-foreground">
+              <CardContent className="px-4 pb-4 md:px-6 md:pb-6 text-xs text-muted-foreground">
                 Available for envelope allocation
               </CardContent>
             </Card>
@@ -498,7 +497,7 @@ export default async function DashboardPage() {
         {ctx.enabledModules.envelopes || ctx.enabledModules.budgets ? (
           <Link href="/envelopes" className="block group">
             <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-              <CardHeader className="px-6 pt-6 pb-2.5">
+              <CardHeader className="px-4 pt-4 pb-2 md:px-6 md:pt-6 md:pb-2.5">
                 <CardDescription className="flex items-center gap-1.5">
                   <Wallet className="h-4 w-4 text-success" />
                   {ctx.enabledModules.envelopes && ctx.enabledModules.budgets
@@ -511,7 +510,7 @@ export default async function DashboardPage() {
                   {formatMoney(envelopeSummary.baseTotal, baseCcy)}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
+              <CardContent className="px-4 pb-4 md:px-6 md:pb-6 text-xs text-muted-foreground tabular-nums">
                 {envelopes.length} active
                 {ctx.enabledModules.cash_custody
                   ? ` · Custody held: ${formatMoney(custodySummary.baseTotal, baseCcy)}`
@@ -524,7 +523,7 @@ export default async function DashboardPage() {
         {ctx.enabledModules.savings_approvals ? (
           <Link href="/savings" className="block group">
             <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-              <CardHeader className="px-6 pt-6 pb-2.5">
+              <CardHeader className="px-4 pt-4 pb-2 md:px-6 md:pt-6 md:pb-2.5">
                 <CardDescription className="flex items-center gap-1.5">
                   <PiggyBank className="h-4 w-4 text-warning" />
                   Total Savings
@@ -533,7 +532,7 @@ export default async function DashboardPage() {
                   {formatMoney(savingsSummary.baseTotal, baseCcy)}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
+              <CardContent className="px-4 pb-4 md:px-6 md:pb-6 text-xs text-muted-foreground tabular-nums">
                 Spent 7d: {formatMoney(weeklySpend, baseCcy)} · 30d: {formatMoney(monthlySpend, baseCcy)}
               </CardContent>
             </Card>
@@ -543,7 +542,7 @@ export default async function DashboardPage() {
         {showCryptoCard ? (
           <Link href="/savings" className="block group">
             <Card className="h-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-all group-hover:border-primary/50 group-hover:shadow-md">
-              <CardHeader className="px-6 pt-6 pb-2.5">
+              <CardHeader className="px-4 pt-4 pb-2 md:px-6 md:pt-6 md:pb-2.5">
                 <CardDescription className="flex items-center gap-1.5">
                   <Coins className="h-4 w-4 text-[#A4854D]" />
                   Crypto Holdings
@@ -552,7 +551,7 @@ export default async function DashboardPage() {
                   {formatMoney(cryptoEntries[0]![1], cryptoEntries[0]![0])}
                 </CardTitle>
               </CardHeader>
-              <CardContent className="px-6 pb-6 text-xs text-muted-foreground tabular-nums">
+              <CardContent className="px-4 pb-4 md:px-6 md:pb-6 text-xs text-muted-foreground tabular-nums">
                 {cryptoEntries.length > 1
                   ? `${cryptoEntries
                       .slice(1)
@@ -566,10 +565,10 @@ export default async function DashboardPage() {
       </div>
 
       {/* Sections B & E: Full-Width Swipeable Chart Stack */}
-      <div className="grid grid-cols-1 gap-5 sm:grid-cols-3">
+      <div className="grid grid-cols-2 gap-3 md:grid-cols-3 md:gap-5">
         <Link
           href="/reports"
-          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-5 py-4 hover:border-primary/50 transition-colors"
+          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-4 py-3.5 md:px-5 md:py-4 hover:border-primary/50 transition-colors"
         >
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Savings Rate (30d)</p>
           <p className={`mt-1.5 text-xl font-bold tabular-nums ${healthMetrics.savingsRatePct >= 20 ? "text-success" : "text-foreground"}`}>
@@ -578,14 +577,14 @@ export default async function DashboardPage() {
         </Link>
         <Link
           href="/reports"
-          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-5 py-4 hover:border-primary/50 transition-colors"
+          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-4 py-3.5 md:px-5 md:py-4 hover:border-primary/50 transition-colors"
         >
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Emergency Runway</p>
           <p className="mt-1.5 text-xl font-bold tabular-nums">{healthMetrics.emergencyRunwayMonths} mo</p>
         </Link>
         <Link
           href="/reports"
-          className="rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-5 py-4 hover:border-primary/50 transition-colors"
+          className="col-span-2 md:col-span-1 rounded-xl border border-border bg-card dark:bg-[#1A1B1E] dark:border-[#2A2824] px-4 py-3.5 md:px-5 md:py-4 hover:border-primary/50 transition-colors"
         >
           <p className="text-[11px] uppercase tracking-wider text-muted-foreground">Age of Money</p>
           <p className="mt-1.5 text-xl font-bold tabular-nums">{healthMetrics.ageOfMoneyDays} days</p>
@@ -599,7 +598,7 @@ export default async function DashboardPage() {
       />
 
       {/* Sections C, D, F, G */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2 dark:bg-[#1A1B1E] dark:border-[#2A2824]">
           <CardHeader className="flex flex-row items-center justify-between">
             <div>
@@ -663,37 +662,37 @@ export default async function DashboardPage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-2.5 text-sm">
-            <Link href="/savings" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+            <Link href="/savings" className="flex min-h-[44px] md:min-h-0 items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5 md:py-2 hover:bg-secondary">
               <span>Savings approvals</span>
               <Badge variant={pendingWithdrawalsRes.count ? "warning" : "secondary"} className="tabular-nums">
                 {pendingWithdrawalsRes.count ?? 0}
               </Badge>
             </Link>
-            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+            <Link href="/custody" className="flex min-h-[44px] md:min-h-0 items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5 md:py-2 hover:bg-secondary">
               <span>Pending reimbursements</span>
               <Badge variant={pendingReimbRes.data?.length ? "warning" : "secondary"} className="tabular-nums">
                 {pendingReimbRes.data?.length ?? 0} ({formatMoney(reimbSummary.baseTotal, baseCcy)})
               </Badge>
             </Link>
-            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+            <Link href="/custody" className="flex min-h-[44px] md:min-h-0 items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5 md:py-2 hover:bg-secondary">
               <span>Cash transfers awaiting receipt</span>
               <Badge variant={pendingTransfersRes.count ? "info" : "secondary"}>
                 {pendingTransfersRes.count ?? 0}
               </Badge>
             </Link>
-            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+            <Link href="/custody" className="flex min-h-[44px] md:min-h-0 items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5 md:py-2 hover:bg-secondary">
               <span>Open spending missions</span>
               <Badge variant={openMissionsRes.count ? "info" : "secondary"}>
                 {openMissionsRes.count ?? 0}
               </Badge>
             </Link>
-            <Link href="/requests" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+            <Link href="/requests" className="flex min-h-[44px] md:min-h-0 items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5 md:py-2 hover:bg-secondary">
               <span>Active money requests</span>
               <Badge variant={pendingMoneyReqRes.count ? "warning" : "secondary"}>
                 {pendingMoneyReqRes.count ?? 0}
               </Badge>
             </Link>
-            <Link href="/custody" className="flex items-center justify-between rounded-lg bg-secondary/60 px-3 py-2 hover:bg-secondary">
+            <Link href="/custody" className="flex min-h-[44px] md:min-h-0 items-center justify-between rounded-lg bg-secondary/60 px-3 py-2.5 md:py-2 hover:bg-secondary">
               <span>Cash discrepancies</span>
               <Badge variant={openDiscRes.count ? "destructive" : "secondary"}>
                 {openDiscRes.count ?? 0}
@@ -704,7 +703,7 @@ export default async function DashboardPage() {
       </div>
 
       {/* Member Custody & Top Merchants + Recent Activity */}
-      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+      <div className="grid grid-cols-1 gap-3 md:gap-5 lg:grid-cols-3">
         <Card className="dark:bg-[#1A1B1E] dark:border-[#2A2824]">
           <CardHeader>
             <CardTitle>Member Cash Custody</CardTitle>
@@ -720,7 +719,7 @@ export default async function DashboardPage() {
                   <Link
                     key={idx}
                     href="/custody"
-                    className="flex justify-between rounded-lg border border-border px-3 py-2 hover:bg-secondary/60 transition-colors"
+                    className="flex min-h-[44px] md:min-h-0 items-center justify-between rounded-lg border border-border px-3 py-2.5 md:py-2 hover:bg-secondary/60 transition-colors"
                   >
                     <span>{memberNameMap[c.owner_user_id as string] ?? "Member"}</span>
                     <span className="font-semibold tabular-nums">

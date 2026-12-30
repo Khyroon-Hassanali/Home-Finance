@@ -485,7 +485,7 @@ export function BillsClient({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                   <div className="space-y-1.5">
                     <Label>Expected Amount</Label>
                     <Input type="number" step="any" min="0.01" required value={expectedAmount} onChange={(e) => setExpectedAmount(e.target.value)} />
@@ -514,7 +514,7 @@ export function BillsClient({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-2 gap-3">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                   <div className="space-y-1.5">
                     <Label>Next Due Date</Label>
                     <Input type="date" required value={nextDueDate} onChange={(e) => setNextDueDate(e.target.value)} />
@@ -609,11 +609,11 @@ export function BillsClient({
       </div>
 
       {/* KPI Summary */}
-      <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 md:gap-4 lg:grid-cols-4">
         <Card>
           <CardHeader className="pb-2">
             <CardDescription>Monthly Fixed Burn</CardDescription>
-            <CardTitle className="text-2xl tabular-nums">
+            <CardTitle className="text-lg sm:text-2xl tabular-nums">
               {formatMoney(monthlyBurnBase, baseCurrency)}
             </CardTitle>
           </CardHeader>
