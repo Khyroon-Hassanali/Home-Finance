@@ -4,10 +4,12 @@ import { useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format, startOfDay, subDays } from "date-fns";
+import { useTheme } from "next-themes";
 import { ArrowRight, ChevronLeft, ChevronRight } from "lucide-react";
 import {
   BarChart,
   Bar,
+  CartesianGrid,
   XAxis,
   YAxis,
   Tooltip,
@@ -73,6 +75,8 @@ export function DashboardCharts({
   baseCurrency: string;
 }) {
   const router = useRouter();
+  const { resolvedTheme } = useTheme();
+  const isDark = resolvedTheme !== "light";
   const [activeSlide, setActiveSlide] = useState<0 | 1>(0);
   const [range, setRange] = useState<RangeKey>("month");
   const touchStartX = useRef<number | null>(null);
@@ -194,7 +198,7 @@ export function DashboardCharts({
 
       {/* Full-Width Stacked Card */}
       {activeSlide === 0 ? (
-        <Card className="w-full transition-shadow hover:shadow-md">
+        <Card className="w-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-shadow hover:shadow-md">
           <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
             <div>
               <CardTitle>Envelope Balances vs Monthly Targets</CardTitle>
@@ -228,26 +232,51 @@ export function DashboardCharts({
                     }
                   }}
                 >
+                  <CartesianGrid
+                    vertical={false}
+                    stroke={isDark ? "#262522" : "#E6DFD3"}
+                    strokeDasharray="3 3"
+                  />
                   <XAxis
                     dataKey="name"
-                    tick={{ fontSize: 11 }}
+                    tick={{ fontSize: 11, fill: isDark ? "#9CA3AF" : "#6E6257" }}
+                    axisLine={{ stroke: isDark ? "#262522" : "#DFD7C8" }}
+                    tickLine={false}
                     angle={-15}
                     textAnchor="end"
                     interval={0}
                   />
-                  <YAxis tick={{ fontSize: 11 }} width={70} />
-                  <Tooltip />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: isDark ? "#9CA3AF" : "#6E6257" }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={70}
+                  />
+                  <Tooltip
+                    cursor={{
+                      fill: isDark ? "rgba(164, 133, 77, 0.08)" : "rgba(43, 33, 26, 0.05)",
+                    }}
+                    contentStyle={{
+                      backgroundColor: isDark ? "#1A1B1E" : "#FFFFFF",
+                      border: isDark ? "1px solid #2A2824" : "1px solid #DFD7C8",
+                      borderRadius: "10px",
+                      fontSize: "12px",
+                    }}
+                    formatter={(value) => formatMoney(Number(value ?? 0), baseCurrency)}
+                  />
                   <Bar
                     dataKey="target"
                     name="Target"
-                    fill="#94a3b8"
+                    fill="#A4854D"
+                    activeBar={{ fill: "#B8985E" }}
                     radius={[4, 4, 0, 0]}
                     className="cursor-pointer"
                   />
                   <Bar
                     dataKey="balance"
                     name="Balance"
-                    fill="#0f766e"
+                    fill="#5EA380"
+                    activeBar={{ fill: "#72B794" }}
                     radius={[4, 4, 0, 0]}
                     className="cursor-pointer"
                   />
@@ -257,7 +286,7 @@ export function DashboardCharts({
           </CardContent>
         </Card>
       ) : (
-        <Card className="w-full transition-shadow hover:shadow-md">
+        <Card className="w-full dark:bg-[#1A1B1E] dark:border-[#2A2824] transition-shadow hover:shadow-md">
           <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <Link href={spendingReportHref} className="group">
               <CardTitle className="group-hover:text-primary transition-colors">
