@@ -136,17 +136,42 @@ interface AppShellProps {
 
 const DEFAULT_NAV_ITEMS = [
   { href: "/dashboard", label: "Dashboard", icon: LayoutDashboard, locked: true },
+  { href: "/reports", label: "Reports", icon: BarChart3, locked: false },
   { href: "/accounts", label: "Accounts", icon: Landmark, locked: false },
-  { href: "/income", label: "Income", icon: TrendingUp, locked: false },
-  { href: "/envelopes", label: "Envelopes", icon: Wallet, locked: false },
   { href: "/custody", label: "Cash Custody", icon: HandCoins, locked: false },
-  { href: "/savings", label: "Savings", icon: PiggyBank, locked: false },
+  { href: "/timeline", label: "Ledger", icon: ScrollText, locked: false },
+  { href: "/income", label: "Income", icon: TrendingUp, locked: false },
   { href: "/expenses", label: "Expenses", icon: Receipt, locked: false },
   { href: "/bills", label: "Bills", icon: CalendarClock, locked: false },
+  { href: "/envelopes", label: "Envelopes", icon: Wallet, locked: false },
+  { href: "/savings", label: "Savings", icon: PiggyBank, locked: false },
   { href: "/debts", label: "Debts & IOUs", icon: Scale, locked: false },
   { href: "/requests", label: "Requests", icon: ArrowLeftRight, locked: false },
-  { href: "/timeline", label: "Ledger", icon: ScrollText, locked: false },
-  { href: "/reports", label: "Reports", icon: BarChart3, locked: false },
+];
+
+const DEFAULT_SIDEBAR_DIVIDERS: Record<string, string> = {
+  "divider:cash_accounts": "Cash & Accounts",
+  "divider:transactions": "Transactions",
+  "divider:planning": "Planning",
+  "divider:obligations": "Obligations",
+};
+
+const DEFAULT_SIDEBAR_ORDER: string[] = [
+  "/reports",
+  "divider:cash_accounts",
+  "/accounts",
+  "/custody",
+  "divider:transactions",
+  "/timeline",
+  "/income",
+  "/expenses",
+  "/bills",
+  "divider:planning",
+  "/envelopes",
+  "/savings",
+  "divider:obligations",
+  "/debts",
+  "/requests",
 ];
 
 export function AppShell({
@@ -295,18 +320,28 @@ export function AppShell({
     | { kind: "nav"; key: string; item: (typeof availableNavItems)[number] }
     | { kind: "divider"; key: string; label: string };
 
+  const effectiveOrder =
+    sidebarConfig.order.length > 0 ? sidebarConfig.order : DEFAULT_SIDEBAR_ORDER;
+
+  const effectiveDividers = useMemo(
+    () =>
+      sidebarConfig.order.length > 0
+        ? (sidebarConfig.dividers ?? {})
+        : DEFAULT_SIDEBAR_DIVIDERS,
+    [sidebarConfig.order.length, sidebarConfig.dividers]
+  );
+
   const customizableEntries = useMemo<SidebarEntry[]>(() => {
-    const dividersMap = sidebarConfig.dividers ?? {};
     const navMap = new Map(
       availableNavItems.filter((i) => !i.locked).map((i) => [i.href, i])
     );
     const entries: SidebarEntry[] = [];
     const seen = new Set<string>();
 
-    for (const key of sidebarConfig.order) {
+    for (const key of effectiveOrder) {
       if (seen.has(key)) continue;
-      if (key.startsWith("divider:") && key in dividersMap) {
-        entries.push({ kind: "divider", key, label: dividersMap[key] ?? "" });
+      if (key.startsWith("divider:") && key in effectiveDividers) {
+        entries.push({ kind: "divider", key, label: effectiveDividers[key] ?? "" });
         seen.add(key);
       } else if (navMap.has(key)) {
         entries.push({ kind: "nav", key, item: navMap.get(key)! });
@@ -321,7 +356,7 @@ export function AppShell({
       }
     }
 
-    for (const [divKey, divLabel] of Object.entries(dividersMap)) {
+    for (const [divKey, divLabel] of Object.entries(effectiveDividers)) {
       if (!seen.has(divKey)) {
         entries.push({ kind: "divider", key: divKey, label: divLabel ?? "" });
         seen.add(divKey);
@@ -329,7 +364,7 @@ export function AppShell({
     }
 
     return entries;
-  }, [availableNavItems, sidebarConfig.dividers, sidebarConfig.order]);
+  }, [availableNavItems, effectiveDividers, effectiveOrder]);
 
   const userHiddenSet = useMemo(
     () => new Set(sidebarConfig.hidden.filter((h) => h !== "/dashboard")),
@@ -340,17 +375,21 @@ export function AppShell({
 
   const visibleSidebarEntries = useMemo<SidebarEntry[]>(() => {
     const raw: SidebarEntry[] = [
+      { kind: "divider", key: "divider:overview", label: "Overview" },
       { kind: "nav", key: dashboardNavItem.href, item: dashboardNavItem },
       ...customizableEntries.filter(
         (entry) => entry.kind === "divider" || !userHiddenSet.has(entry.key)
       ),
     ];
-    // Trim leading/trailing or consecutive unlabeled dividers
+    // Collapse empty groups so no orphaned headers or trailing dividers appear
     const cleaned: SidebarEntry[] = [];
     for (const entry of raw) {
       if (entry.kind === "divider") {
         const prev = cleaned[cleaned.length - 1];
-        if (!prev || (prev.kind === "divider" && !prev.label && !entry.label)) continue;
+        if (prev && prev.kind === "divider") {
+          cleaned[cleaned.length - 1] = entry;
+          continue;
+        }
       }
       cleaned.push(entry);
     }
@@ -369,30 +408,35 @@ export function AppShell({
     const nextOrder = [...keys];
     const [moved] = nextOrder.splice(idx, 1);
     nextOrder.splice(targetIdx, 0, moved!);
-    void persistSidebarConfig({ ...sidebarConfig, order: nextOrder });
+    void persistSidebarConfig({
+      ...sidebarConfig,
+      order: nextOrder,
+      dividers: { ...effectiveDividers },
+    });
   }
 
   function addDivider() {
     const divId = `divider:${Date.now()}`;
     const label = newDividerLabel.trim().slice(0, 24);
     const nextOrder = [...customizableEntries.map((e) => e.key), divId];
-    const nextDividers = { ...(sidebarConfig.dividers ?? {}), [divId]: label };
+    const nextDividers = { ...effectiveDividers, [divId]: label };
     setNewDividerLabel("");
     void persistSidebarConfig({ ...sidebarConfig, order: nextOrder, dividers: nextDividers });
     toast.success(label ? `Divider "${label}" added` : "Divider added");
   }
 
   function renameDivider(divId: string, label: string) {
+    const nextOrder = customizableEntries.map((e) => e.key);
     const nextDividers = {
-      ...(sidebarConfig.dividers ?? {}),
+      ...effectiveDividers,
       [divId]: label.slice(0, 24),
     };
-    void persistSidebarConfig({ ...sidebarConfig, dividers: nextDividers });
+    void persistSidebarConfig({ ...sidebarConfig, order: nextOrder, dividers: nextDividers });
   }
 
   function removeDivider(divId: string) {
     const nextOrder = customizableEntries.map((e) => e.key).filter((k) => k !== divId);
-    const nextDividers = { ...(sidebarConfig.dividers ?? {}) };
+    const nextDividers = { ...effectiveDividers };
     delete nextDividers[divId];
     void persistSidebarConfig({ ...sidebarConfig, order: nextOrder, dividers: nextDividers });
   }
@@ -591,20 +635,22 @@ export function AppShell({
         </div>
 
         <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
-          {visibleSidebarEntries.map((entry) => {
+          {visibleSidebarEntries.map((entry, idx) => {
             if (entry.kind === "divider") {
-              return collapsed ? (
-                <hr key={entry.key} className="my-2 mx-2 border-border/80" />
+              if (collapsed) {
+                return idx === 0 ? null : (
+                  <hr key={entry.key} className="my-2 mx-2 border-border/70" />
+                );
+              }
+              return entry.label ? (
+                <div key={entry.key} className="px-3 pt-4 pb-1 first:pt-1">
+                  <p className="text-[10px] font-semibold uppercase tracking-[0.10em] text-[#8C857B] select-none">
+                    {entry.label}
+                  </p>
+                </div>
               ) : (
-                <div key={entry.key} className="px-3 pt-3 pb-1.5">
-                  <div className="flex items-center gap-2">
-                    {entry.label ? (
-                      <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
-                        {entry.label}
-                      </span>
-                    ) : null}
-                    <div className="h-px flex-1 bg-border/80" />
-                  </div>
+                <div key={entry.key} className="px-3 py-2">
+                  <div className="h-px bg-border/80" />
                 </div>
               );
             }
@@ -683,16 +729,15 @@ export function AppShell({
             <nav className="flex-1 overflow-y-auto px-3 py-3 space-y-0.5">
               {visibleSidebarEntries.map((entry) => {
                 if (entry.kind === "divider") {
-                  return (
-                    <div key={entry.key} className="px-2 pt-3 pb-1.5">
-                      <div className="flex items-center gap-2">
-                        {entry.label ? (
-                          <span className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground shrink-0">
-                            {entry.label}
-                          </span>
-                        ) : null}
-                        <div className="h-px flex-1 bg-border/80" />
-                      </div>
+                  return entry.label ? (
+                    <div key={entry.key} className="px-3 pt-4 pb-1 first:pt-1">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.10em] text-[#8C857B] select-none">
+                        {entry.label}
+                      </p>
+                    </div>
+                  ) : (
+                    <div key={entry.key} className="px-3 py-2">
+                      <div className="h-px bg-border/80" />
                     </div>
                   );
                 }

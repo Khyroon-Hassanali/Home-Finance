@@ -357,23 +357,16 @@ export default async function DashboardPage() {
             Consolidated in {baseCcy} · Original currencies and crypto holdings remain segregated.
           </p>
         </div>
-        <div className="flex flex-wrap gap-2">
-          <Button asChild variant="outline" size="sm">
-            <Link href="/reports">Reports</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/accounts">
-              <Landmark className="h-4 w-4" />
-              Accounts
-            </Link>
-          </Button>
-          <Button asChild size="sm">
-            <Link href="/expenses">
-              <Receipt className="h-4 w-4" />
-              Record Expense
-            </Link>
-          </Button>
-        </div>
+        <Button
+          asChild
+          size="sm"
+          className="bg-[#A4854D] text-[#141517] font-semibold hover:bg-[#937541] shadow-sm self-start sm:self-auto"
+        >
+          <Link href="/expenses">
+            <Receipt className="h-4 w-4" />
+            Record Expense
+          </Link>
+        </Button>
       </div>
 
       {showSetupChecklist ? (
