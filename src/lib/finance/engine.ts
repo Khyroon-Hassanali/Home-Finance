@@ -15,6 +15,15 @@ const positiveAmountSchema = z.number().finite().positive("Amount must be greate
 const nonNegativeAmountSchema = z.number().finite().min(0, "Amount cannot be negative");
 const currencySchema = z.string().trim().min(2).max(10).transform((s) => s.toUpperCase());
 
+function dispatchHouseholdPush(householdId: string): void {
+  if (typeof window === "undefined" || !householdId) return;
+  void fetch("/api/push/dispatch", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ householdId }),
+  }).catch(() => undefined);
+}
+
 export const createHouseholdSchema = z.object({
   name: z.string().trim().min(2, "Household name must be at least 2 characters").max(80),
   baseCurrency: currencySchema.default("TZS"),
@@ -142,6 +151,7 @@ export class FinancialEngine {
       p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("inc"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return txId as string;
   }
 
@@ -298,6 +308,7 @@ export class FinancialEngine {
       p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("alloc"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return txId as string;
   }
 
@@ -412,6 +423,7 @@ export class FinancialEngine {
       p_fee_amount: data.feeAmount === undefined ? 0 : data.feeAmount,
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return id as string;
   }
 
@@ -578,6 +590,7 @@ export class FinancialEngine {
       p_mission_id: data.missionId ?? null,
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return id as string;
   }
 
@@ -592,6 +605,7 @@ export class FinancialEngine {
       p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("ct"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(input.householdId);
     return txId as string;
   }
 
@@ -666,6 +680,7 @@ export class FinancialEngine {
       p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("sav_dep"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return txId as string;
   }
 
@@ -692,6 +707,7 @@ export class FinancialEngine {
       p_purpose: data.purpose,
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return id as string;
   }
 
@@ -708,6 +724,7 @@ export class FinancialEngine {
       p_comment: input.comment ?? null,
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(input.householdId);
     return status as string;
   }
 
@@ -722,6 +739,7 @@ export class FinancialEngine {
       p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("sav_wd"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(input.householdId);
     return txId as string;
   }
 
@@ -757,6 +775,7 @@ export class FinancialEngine {
       p_assign_to_custody: data.assignToCustody,
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return id as string;
   }
 
@@ -777,6 +796,7 @@ export class FinancialEngine {
       p_idempotency_key: input.idempotencyKey ?? generateIdempotencyKey("mr"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(input.householdId);
     return status as string;
   }
 
@@ -884,6 +904,7 @@ export class FinancialEngine {
       p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("split"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return expenseId as string;
   }
 
@@ -913,6 +934,7 @@ export class FinancialEngine {
       p_idempotency_key: data.idempotencyKey ?? generateIdempotencyKey("bill"),
     });
     if (error) throw new Error(error.message);
+    dispatchHouseholdPush(data.householdId);
     return expenseId as string;
   }
 

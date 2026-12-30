@@ -1,4 +1,4 @@
-const CACHE_NAME = "vellum-shell-v2";
+const CACHE_NAME = "vellum-shell-v3";
 const STATIC_ASSETS = ["/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (event) => {
@@ -43,13 +43,38 @@ self.addEventListener("fetch", (event) => {
 });
 
 self.addEventListener("push", (event) => {
-  const data = event.data ? event.data.json() : { title: "Vellum", body: "New household financial alert", url: "/notifications" };
+  let payload = {
+    title: "Vellum",
+    body: "New household financial alert",
+    url: "/notifications",
+    tag: "vellum-alert",
+  };
+
+  if (event.data) {
+    try {
+      const parsed = event.data.json();
+      if (parsed && typeof parsed === "object") {
+        payload = {
+          title: parsed.title || payload.title,
+          body: parsed.body || "",
+          url: parsed.url || payload.url,
+          tag: parsed.tag || payload.tag,
+        };
+      }
+    } catch {
+      const rawText = event.data.text();
+      if (rawText) payload.body = rawText;
+    }
+  }
+
   event.waitUntil(
-    self.registration.showNotification(data.title || "Vellum", {
-      body: data.body || "",
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
       icon: "/icons/icon-192.png",
       badge: "/icons/icon-192.png",
-      data: { url: data.url || "/notifications" },
+      tag: payload.tag,
+      renotify: true,
+      data: { url: payload.url },
     })
   );
 });
@@ -57,5 +82,20 @@ self.addEventListener("push", (event) => {
 self.addEventListener("notificationclick", (event) => {
   event.notification.close();
   const target = event.notification.data?.url || "/notifications";
-  event.waitUntil(self.clients.openWindow(target));
+  event.waitUntil(
+    self.clients.matchAll({ type: "window", includeUncontrolled: true }).then((windowClients) => {
+      for (const client of windowClients) {
+        if (client.url.includes(self.location.origin) && "focus" in client) {
+          if ("navigate" in client) {
+            return client.navigate(target).then((c) => (c ? c.focus() : client.focus()));
+          }
+          return client.focus();
+        }
+      }
+      if (self.clients.openWindow) {
+        return self.clients.openWindow(target);
+      }
+      return undefined;
+    })
+  );
 });

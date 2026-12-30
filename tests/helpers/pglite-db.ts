@@ -33,6 +33,7 @@ const MIGRATION_FILES = [
   "0028_member_record_income_permission.sql",
   "0029_security_and_index_hardening.sql",
   "0030_live_notifications_and_reminder_sync.sql",
+  "0031_notification_push_tracking.sql",
 ];
 
 export interface TestDb {
