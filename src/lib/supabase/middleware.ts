@@ -1,5 +1,6 @@
 import { createServerClient, type CookieOptions } from "@supabase/ssr";
 import { NextResponse, type NextRequest } from "next/server";
+import { evaluateRequestBotGuard } from "@/lib/security/bot-guard";
 
 const PUBLIC_PATHS = [
   "/login",
@@ -12,6 +13,7 @@ const PUBLIC_PATHS = [
   "/demo",
   "/terms",
   "/privacy",
+  "/robots.txt",
   "/api/health",
   "/api/fx/live",
   "/api/billing/webhook",
@@ -19,11 +21,24 @@ const PUBLIC_PATHS = [
 ];
 
 export async function updateSession(request: NextRequest) {
+  const pathname = request.nextUrl.pathname;
+
+  const botCheck = evaluateRequestBotGuard(pathname, request.headers.get("user-agent"));
+  if (botCheck.blocked) {
+    return new NextResponse("Access denied.", {
+      status: 403,
+      headers: {
+        "Content-Type": "text/plain; charset=utf-8",
+        "X-Robots-Tag": "noindex, nofollow, noarchive, nosnippet, noai, noimageai",
+        "Cache-Control": "no-store",
+      },
+    });
+  }
+
   let supabaseResponse = NextResponse.next({ request });
 
   const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
-  const pathname = request.nextUrl.pathname;
 
   const isPublic =
     pathname === "/" ||
@@ -67,6 +82,10 @@ export async function updateSession(request: NextRequest) {
     loginUrl.pathname = "/login";
     loginUrl.searchParams.set("next", pathname);
     return NextResponse.redirect(loginUrl);
+  }
+
+  if (!isPublic) {
+    supabaseResponse.headers.set("Cache-Control", "private, no-store, max-age=0");
   }
 
   return supabaseResponse;

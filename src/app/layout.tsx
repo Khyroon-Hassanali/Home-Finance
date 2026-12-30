@@ -22,6 +22,21 @@ export const metadata: Metadata = {
     statusBarStyle: "default",
     title: "Vellum",
   },
+  robots: {
+    index: false,
+    follow: false,
+    nocache: true,
+    noarchive: true,
+    nosnippet: true,
+    noimageindex: true,
+    googleBot: {
+      index: false,
+      follow: false,
+      noimageindex: true,
+      "max-snippet": 0,
+      "max-image-preview": "none",
+    },
+  },
 };
 
 export const viewport: Viewport = {
