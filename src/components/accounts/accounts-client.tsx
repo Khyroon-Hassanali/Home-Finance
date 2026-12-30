@@ -57,7 +57,7 @@ import { EntityStatementDialog } from "@/components/finance/entity-statement-dia
 import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
 import { getAvailableAccountTypesForCountry } from "@/lib/finance/countries";
 import type { FinancialAccountType } from "@/lib/finance/types";
-import { formatShortDate } from "@/lib/utils";
+import { dateInputToIso, formatShortDate, getLocalTodayDate } from "@/lib/utils";
 
 export interface AccountListItem {
   id: string;
@@ -162,6 +162,7 @@ export function AccountsClient({
   const [incOpen, setIncOpen] = useState(false);
   const [incDestId, setIncDestId] = useState(defaultIncomeAccount?.id ?? "");
   const [incAmount, setIncAmount] = useState("");
+  const [incDate, setIncDate] = useState(getLocalTodayDate);
   const [incDesc, setIncDesc] = useState("");
 
   // Transfer / FX dialog
@@ -259,10 +260,12 @@ export function AccountsClient({
         amount: Number(incAmount),
         currency: dest.currency,
         description: incDesc || "Salary / Income",
+        occurredAt: dateInputToIso(incDate),
       });
       toast.success("Income recorded to ledger");
       setIncOpen(false);
       setIncAmount("");
+      setIncDate(getLocalTodayDate());
       setIncDesc("");
       router.refresh();
     } catch (err) {
@@ -578,9 +581,15 @@ export function AccountsClient({
                       </SelectContent>
                     </Select>
                   </div>
-                  <div className="space-y-1.5">
-                    <Label>Amount</Label>
-                    <Input type="number" step="any" min="0" required value={incAmount} onChange={(e) => setIncAmount(e.target.value)} />
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1.5">
+                      <Label>Amount</Label>
+                      <Input type="number" step="any" min="0" required value={incAmount} onChange={(e) => setIncAmount(e.target.value)} />
+                    </div>
+                    <div className="space-y-1.5">
+                      <Label htmlFor="acc-income-date">Date received</Label>
+                      <Input id="acc-income-date" type="date" required value={incDate} onChange={(e) => setIncDate(e.target.value)} />
+                    </div>
                   </div>
                   <div className="space-y-1.5">
                     <Label>Description</Label>

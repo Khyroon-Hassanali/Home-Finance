@@ -29,6 +29,7 @@ import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons"
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { CURRENCIES, formatMoney } from "@/lib/finance/money";
+import { dateInputToIso, getLocalTodayDate } from "@/lib/utils";
 
 interface QuickOptionsPayload {
   baseCurrency: string;
@@ -92,6 +93,7 @@ export function QuickEntryDialog({
   const [incCurrency, setIncCurrency] = useState(baseCurrency);
   const [incAmount, setIncAmount] = useState("");
   const [incDesc, setIncDesc] = useState("");
+  const [incDate, setIncDate] = useState(getLocalTodayDate);
   const [incFreq, setIncFreq] = useState("one_time");
   const [incShared, setIncShared] = useState(false);
 
@@ -228,6 +230,7 @@ export function QuickEntryDialog({
           amount: numericAmount,
           currency: selectedIncAcc.currency,
           description: incDesc.trim() || "Household income",
+          occurredAt: dateInputToIso(incDate),
         });
         toast.success("Household income recorded");
       } else {
@@ -239,7 +242,7 @@ export function QuickEntryDialog({
           currency: incCurrency,
           frequency: incFreq,
           is_shared_with_household: incShared,
-          received_at: new Date().toISOString(),
+          received_at: dateInputToIso(incDate),
         });
         if (error) throw new Error(error.message);
         toast.success(incShared ? "Shared side income added" : "Private side income saved");
@@ -247,6 +250,7 @@ export function QuickEntryDialog({
 
       setIncAmount("");
       setIncDesc("");
+      setIncDate(getLocalTodayDate());
       setIncShared(false);
       onOpenChange(false);
       router.refresh();
@@ -577,19 +581,31 @@ export function QuickEntryDialog({
                   </div>
                 )}
 
-                <div className="space-y-1.5">
-                  <Label htmlFor="qe-inc-amt">Amount ({activeIncCurrency})</Label>
-                  <Input
-                    id="qe-inc-amt"
-                    type="number"
-                    inputMode="decimal"
-                    step="any"
-                    min="0"
-                    required
-                    placeholder="0.00"
-                    value={incAmount}
-                    onChange={(e) => setIncAmount(e.target.value)}
-                  />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="qe-inc-amt">Amount ({activeIncCurrency})</Label>
+                    <Input
+                      id="qe-inc-amt"
+                      type="number"
+                      inputMode="decimal"
+                      step="any"
+                      min="0"
+                      required
+                      placeholder="0.00"
+                      value={incAmount}
+                      onChange={(e) => setIncAmount(e.target.value)}
+                    />
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label htmlFor="qe-inc-date">Date received</Label>
+                    <Input
+                      id="qe-inc-date"
+                      type="date"
+                      required
+                      value={incDate}
+                      onChange={(e) => setIncDate(e.target.value)}
+                    />
+                  </div>
                 </div>
 
                 {Number(incAmount) > 0 && activeIncCurrency !== effectiveBase ? (

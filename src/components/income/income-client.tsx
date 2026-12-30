@@ -48,7 +48,7 @@ import {
   formatMoney,
 } from "@/lib/finance/money";
 import type { LiveFxPayload } from "@/lib/finance/live-fx";
-import { formatShortDate } from "@/lib/utils";
+import { dateInputToIso, formatShortDate, getLocalTodayDate } from "@/lib/utils";
 
 interface HouseholdIncomeItem {
   id: string;
@@ -122,7 +122,7 @@ export function IncomeClient({
   const [sideAmount, setSideAmount] = useState("");
   const [sideCurrency, setSideCurrency] = useState(baseCurrency);
   const [sideFreq, setSideFreq] = useState("one_time");
-  const [sideDate, setSideDate] = useState(() => new Date().toISOString().slice(0, 10));
+  const [sideDate, setSideDate] = useState(getLocalTodayDate);
   const [sideNotes, setSideNotes] = useState("");
   const [sideIcon, setSideIcon] = useState("trending_up");
   const [sideShared, setSideShared] = useState(false);
@@ -218,6 +218,7 @@ export function IncomeClient({
     accounts[0];
   const [hhDesc, setHhDesc] = useState("");
   const [hhAmount, setHhAmount] = useState("");
+  const [hhDate, setHhDate] = useState(getLocalTodayDate);
   const [hhDestAccountId, setHhDestAccountId] = useState(defaultFiatAccount?.id ?? "__auto__");
   const [hhCurrency, setHhCurrency] = useState(defaultFiatAccount?.currency ?? baseCurrency);
 
@@ -273,7 +274,7 @@ export function IncomeClient({
         currency: sideCurrency,
         frequency: sideFreq,
         is_shared_with_household: sideShared,
-        received_at: new Date(`${sideDate}T12:00:00Z`).toISOString(),
+        received_at: dateInputToIso(sideDate),
         notes: sideNotes.trim() || null,
         icon: sideIcon || "trending_up",
       });
@@ -288,6 +289,7 @@ export function IncomeClient({
             amount: numAmt,
             currency: destAcc.currency,
             description: sideSource.trim(),
+            occurredAt: dateInputToIso(sideDate),
           });
         }
       }
@@ -302,6 +304,7 @@ export function IncomeClient({
       setSideOpen(false);
       setSideSource("");
       setSideAmount("");
+      setSideDate(getLocalTodayDate());
       setSideNotes("");
       setSideShared(false);
       setSideDepositAccountId("__none__");
@@ -394,6 +397,7 @@ export function IncomeClient({
         amount: numAmt,
         currency: destCurrency,
         description: hhDesc.trim(),
+        occurredAt: dateInputToIso(hhDate),
       });
 
       const destName = accounts.find((a) => a.id === destAccountId)?.name;
@@ -405,6 +409,7 @@ export function IncomeClient({
       setHhOpen(false);
       setHhDesc("");
       setHhAmount("");
+      setHhDate(getLocalTodayDate());
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to record income");
@@ -662,6 +667,16 @@ export function IncomeClient({
                       ≈ {hhPreview.convertedLabel} ({hhPreview.rateLabel}) · Live rate
                     </p>
                   ) : null}
+                  <div className="space-y-1.5">
+                    <Label htmlFor="hh-income-date">Date received</Label>
+                    <Input
+                      id="hh-income-date"
+                      type="date"
+                      required
+                      value={hhDate}
+                      onChange={(e) => setHhDate(e.target.value)}
+                    />
+                  </div>
                   <DialogFooter>
                     <Button type="submit" disabled={busy}>
                       {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : null}

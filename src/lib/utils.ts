@@ -44,3 +44,22 @@ export function formatDateTime(value: string | Date): string {
     minute: "2-digit",
   }).format(date);
 }
+
+export function getLocalTodayDate(): string {
+  const now = new Date();
+  const year = now.getFullYear();
+  const month = String(now.getMonth() + 1).padStart(2, "0");
+  const day = String(now.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+export function dateInputToIso(dateStr: string): string {
+  if (!dateStr || dateStr === getLocalTodayDate()) {
+    return new Date().toISOString();
+  }
+  const parsed = new Date(`${dateStr}T12:00:00`);
+  if (Number.isNaN(parsed.getTime())) {
+    return new Date().toISOString();
+  }
+  return parsed.toISOString();
+}
