@@ -1,8 +1,8 @@
 "use client";
 
-import { useState, useMemo } from "react";
+import { useEffect, useState, useMemo } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -159,6 +159,7 @@ export function EnvelopesClient({
   lastPeriodAllocations = {},
 }: EnvelopesClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [filterType, setFilterType] = useState<"all" | EnvelopeType>("all");
   const [busy, setBusy] = useState(false);
 
@@ -210,6 +211,17 @@ export function EnvelopesClient({
   const [trfTo, setTrfTo] = useState(envelopes[1]?.ledger_account_id ?? "");
   const [trfAmount, setTrfAmount] = useState("");
   const [trfDesc, setTrfDesc] = useState("");
+
+  useEffect(() => {
+    if (searchParams.get("action") === "transfer") {
+      if (envelopes.length >= 2 && canTransfer) {
+        setTrfOpen(true);
+      } else if (canAllocateBudget || canManageEnvelopes) {
+        setAllocOpen(true);
+      }
+      router.replace("/envelopes", { scroll: false });
+    }
+  }, [searchParams, envelopes.length, canTransfer, canAllocateBudget, canManageEnvelopes, router]);
 
   // Add existing physical cash modal
   const [existingOpen, setExistingOpen] = useState(false);

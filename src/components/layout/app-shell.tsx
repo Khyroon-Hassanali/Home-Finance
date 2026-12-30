@@ -55,6 +55,7 @@ import { COLOR_SCHEMES } from "@/lib/theme/palettes";
 import { PwaRegister } from "@/components/pwa/pwa-register";
 import { AppLockGate } from "@/components/security/app-lock-gate";
 import { QuickEntryDialog } from "@/components/finance/quick-entry-dialog";
+import { QuickAddMenu } from "@/components/finance/quick-add-menu";
 import { AskVellumDialog } from "@/components/finance/ask-vellum-dialog";
 import { LiveNotificationBell } from "@/components/notifications/live-notification-bell";
 import { ChangelogDialog } from "@/components/layout/changelog-dialog";
@@ -886,56 +887,13 @@ export function AppShell({
 
           {/* Right: Quick Add "+", PWA, Lock, Alerts, Avatar Menu */}
           <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <button
-                  type="button"
-                  aria-label="Quick add expense or income"
-                  title="Quick add expense or income"
-                  className={cn(
-                    "inline-flex h-11 w-11 md:h-9 md:w-9 items-center justify-center bg-primary text-primary-foreground shadow-sm transition-all hover:bg-primary/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring cursor-pointer",
-                    circleShape
-                  )}
-                >
-                  <Plus className="h-5 w-5" />
-                </button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end" className="w-56">
-                <DropdownMenuLabel className="text-[11px] uppercase tracking-wider text-muted-foreground">
-                  Quick Add
-                </DropdownMenuLabel>
-                <DropdownMenuItem
-                  onClick={() => {
-                    setQuickMode("expense");
-                    setQuickOpen(true);
-                  }}
-                  className="py-2.5"
-                >
-                  <Receipt className="h-4 w-4 text-primary shrink-0" />
-                  <div>
-                    <p className="font-medium text-sm leading-tight">Add Expense</p>
-                    <p className="text-[11px] text-muted-foreground leading-tight mt-0.5">
-                      Record purchase or bill
-                    </p>
-                  </div>
-                </DropdownMenuItem>
-                <DropdownMenuItem
-                  onClick={() => {
-                    setQuickMode("income");
-                    setQuickOpen(true);
-                  }}
-                  className="py-2.5"
-                >
-                  <TrendingUp className="h-4 w-4 text-primary shrink-0" />
-                  <div>
-                    <p className="font-medium text-sm leading-tight">Add Income</p>
-                    <p className="text-[11px] text-muted-foreground leading-tight mt-0.5">
-                      Household or side income
-                    </p>
-                  </div>
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
+            <QuickAddMenu
+              circleShape={circleShape}
+              onOpenQuickEntry={(nextMode) => {
+                setQuickMode(nextMode);
+                setQuickOpen(true);
+              }}
+            />
 
             <PwaRegister />
 

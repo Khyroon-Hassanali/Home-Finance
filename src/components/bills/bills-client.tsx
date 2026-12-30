@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   AlertTriangle,
@@ -107,10 +107,18 @@ export function BillsClient({
   accounts,
 }: BillsClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [busy, setBusy] = useState(false);
 
   // Create / Edit Dialog
   const [formOpen, setFormOpen] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get("action") === "new") {
+      if (canManage) setFormOpen(true);
+      router.replace("/bills", { scroll: false });
+    }
+  }, [searchParams, canManage, router]);
   const [editingBill, setEditingBill] = useState<RecurringBillItem | null>(null);
   const [name, setName] = useState("");
   const [merchantName, setMerchantName] = useState("");

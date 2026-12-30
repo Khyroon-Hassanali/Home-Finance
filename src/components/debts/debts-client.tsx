@@ -1,7 +1,7 @@
 "use client";
 
-import { useMemo, useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useMemo, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   ArrowDownLeft,
@@ -94,10 +94,18 @@ export function DebtsClient({
   accounts,
 }: DebtsClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [busy, setBusy] = useState(false);
 
   // Add Debt / IOU modal
   const [addOpen, setAddOpen] = useState(false);
+
+  useEffect(() => {
+    if (searchParams.get("action") === "new") {
+      if (canManage) setAddOpen(true);
+      router.replace("/debts", { scroll: false });
+    }
+  }, [searchParams, canManage, router]);
   const [direction, setDirection] = useState<"owed_by_us" | "owed_to_us">("owed_by_us");
   const [debtType, setDebtType] = useState("personal_loan");
   const [name, setName] = useState("");

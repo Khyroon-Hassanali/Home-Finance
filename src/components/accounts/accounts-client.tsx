@@ -1,7 +1,7 @@
 "use client";
 
-import { useState } from "react";
-import { useRouter } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
   ArrowLeftRight,
@@ -128,6 +128,7 @@ export function AccountsClient({
   exchangeRates,
 }: AccountsClientProps) {
   const router = useRouter();
+  const searchParams = useSearchParams();
   const [busy, setBusy] = useState(false);
 
   // Add account dialog
@@ -173,6 +174,15 @@ export function AccountsClient({
   const [trfRate, setTrfRate] = useState("");
   const [trfFee, setTrfFee] = useState(requireBankCharges ? "" : "0");
   const [trfDesc, setTrfDesc] = useState("");
+
+  useEffect(() => {
+    if (searchParams.get("action") === "transfer") {
+      if (canTransfer && accounts.length >= 2) {
+        setTrfOpen(true);
+      }
+      router.replace("/accounts", { scroll: false });
+    }
+  }, [searchParams, canTransfer, accounts.length, router]);
 
   // Statement & Edit Account dialog
   const [stmtAccountId, setStmtAccountId] = useState<string | null>(null);
