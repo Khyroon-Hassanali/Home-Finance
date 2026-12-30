@@ -8,9 +8,16 @@ export interface LiveFxPayload {
   source: "live" | "saved" | "mixed";
 }
 
+const FX_CACHE_TTL_MS = 15 * 60 * 1000;
+const fxCache = new Map<
+  string,
+  { ratesToBase: Record<string, number>; updatedAt: string; expiresAt: number }
+>();
+
 /**
  * Fetches live foreign exchange rates from open.er-api.com (no API key required)
- * and merges household-saved `exchange_rates` as fallback so conversions never crash offline.
+ * with a 15-minute in-memory cache and merges household-saved `exchange_rates` as
+ * fallback so transient socket drops or offline runs never crash SSR.
  */
 export async function getLiveFxRates(
   baseCurrency: string,
@@ -34,36 +41,64 @@ export async function getLiveFxRates(
     }
   }
 
-  try {
+  const now = Date.now();
+  const cached = fxCache.get(base);
+  if (cached && cached.expiresAt > now) {
+    for (const [code, val] of Object.entries(cached.ratesToBase)) {
+      ratesToBase[code] = val;
+    }
+    ratesToBase[base] = 1;
+    updatedAt = cached.updatedAt;
+    liveOk = true;
+  } else {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 2500);
-    const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, {
-      signal: controller.signal,
-      next: { revalidate: 900 },
-    });
-    clearTimeout(timer);
+    const timer = setTimeout(() => controller.abort(), 3000);
+    try {
+      const res = await fetch(`https://open.er-api.com/v6/latest/${encodeURIComponent(base)}`, {
+        signal: controller.signal,
+        next: { revalidate: 3600 },
+      });
 
-    if (res.ok) {
-      const json = (await res.json()) as {
-        result?: string;
-        time_last_update_utc?: string;
-        rates?: Record<string, number>;
-      };
-      if (json.result === "success" && json.rates) {
-        for (const [code, baseToForeign] of Object.entries(json.rates)) {
-          if (typeof baseToForeign === "number" && baseToForeign > 0) {
-            ratesToBase[code.toUpperCase()] = 1 / baseToForeign;
+      if (res.ok) {
+        const json = (await res.json()) as {
+          result?: string;
+          time_last_update_utc?: string;
+          rates?: Record<string, number>;
+        };
+        if (json.result === "success" && json.rates) {
+          const freshMap: Record<string, number> = { [base]: 1 };
+          for (const [code, baseToForeign] of Object.entries(json.rates)) {
+            if (typeof baseToForeign === "number" && baseToForeign > 0) {
+              const rateVal = 1 / baseToForeign;
+              freshMap[code.toUpperCase()] = rateVal;
+              ratesToBase[code.toUpperCase()] = rateVal;
+            }
           }
-        }
-        ratesToBase[base] = 1;
-        liveOk = true;
-        if (json.time_last_update_utc) {
-          updatedAt = json.time_last_update_utc;
+          ratesToBase[base] = 1;
+          liveOk = true;
+          if (json.time_last_update_utc) {
+            updatedAt = json.time_last_update_utc;
+          }
+          fxCache.set(base, {
+            ratesToBase: freshMap,
+            updatedAt,
+            expiresAt: now + FX_CACHE_TTL_MS,
+          });
         }
       }
+    } catch {
+      // Reuse stale cache if available, otherwise fall back silently to saved DB rates
+      if (cached) {
+        for (const [code, val] of Object.entries(cached.ratesToBase)) {
+          ratesToBase[code] = val;
+        }
+        ratesToBase[base] = 1;
+        updatedAt = cached.updatedAt;
+        liveOk = true;
+      }
+    } finally {
+      clearTimeout(timer);
     }
-  } catch {
-    // Graceful fallback to saved household rates
   }
 
   const source: LiveFxPayload["source"] = liveOk

@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -38,8 +39,13 @@ import {
 } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
-import { EntityStatementDialog, type StatementKind } from "@/components/finance/entity-statement-dialog";
+import type { StatementKind } from "@/components/finance/entity-statement-dialog";
 import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
+
+const EntityStatementDialog = dynamic(
+  () => import("@/components/finance/entity-statement-dialog").then((m) => m.EntityStatementDialog),
+  { ssr: false }
+);
 import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import {

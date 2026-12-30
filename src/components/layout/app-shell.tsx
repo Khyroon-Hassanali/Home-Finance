@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState } from "react";
+import dynamic from "next/dynamic";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { useTheme } from "next-themes";
@@ -54,12 +55,22 @@ import { useThemeCustomization } from "./theme-provider";
 import { COLOR_SCHEMES } from "@/lib/theme/palettes";
 import { PwaRegister } from "@/components/pwa/pwa-register";
 import { AppLockGate } from "@/components/security/app-lock-gate";
-import { QuickEntryDialog } from "@/components/finance/quick-entry-dialog";
 import { QuickAddMenu } from "@/components/finance/quick-add-menu";
-import { AskVellumDialog } from "@/components/finance/ask-vellum-dialog";
 import { LiveNotificationBell } from "@/components/notifications/live-notification-bell";
-import { ChangelogDialog } from "@/components/layout/changelog-dialog";
 import { HouseholdRegionProvider } from "@/components/layout/region-context";
+
+const QuickEntryDialog = dynamic(
+  () => import("@/components/finance/quick-entry-dialog").then((m) => m.QuickEntryDialog),
+  { ssr: false }
+);
+const AskVellumDialog = dynamic(
+  () => import("@/components/finance/ask-vellum-dialog").then((m) => m.AskVellumDialog),
+  { ssr: false }
+);
+const ChangelogDialog = dynamic(
+  () => import("@/components/layout/changelog-dialog").then((m) => m.ChangelogDialog),
+  { ssr: false }
+);
 import { APP_VERSION } from "@/lib/changelog";
 import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -1335,27 +1346,33 @@ export function AppShell({
           </div>
         ) : null}
 
-        <QuickEntryDialog
-          open={quickOpen}
-          onOpenChange={setQuickOpen}
-          mode={quickMode}
-          onModeChange={setQuickMode}
-          householdId={activeHouseholdId}
-          userId={userId}
-          baseCurrency={baseCurrency}
-        />
+        {quickOpen ? (
+          <QuickEntryDialog
+            open={quickOpen}
+            onOpenChange={setQuickOpen}
+            mode={quickMode}
+            onModeChange={setQuickMode}
+            householdId={activeHouseholdId}
+            userId={userId}
+            baseCurrency={baseCurrency}
+          />
+        ) : null}
 
-        <AskVellumDialog
-          open={askOpen}
-          onOpenChange={setAskOpen}
-          householdId={activeHouseholdId}
-          baseCurrency={baseCurrency}
-        />
+        {askOpen ? (
+          <AskVellumDialog
+            open={askOpen}
+            onOpenChange={setAskOpen}
+            householdId={activeHouseholdId}
+            baseCurrency={baseCurrency}
+          />
+        ) : null}
 
-        <ChangelogDialog
-          open={changelogOpen}
-          onOpenChange={setChangelogOpen}
-        />
+        {changelogOpen ? (
+          <ChangelogDialog
+            open={changelogOpen}
+            onOpenChange={setChangelogOpen}
+          />
+        ) : null}
 
         <AppLockGate
           lockedExternal={locked}

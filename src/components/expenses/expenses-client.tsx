@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, useCallback } from "react";
+import dynamic from "next/dynamic";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -51,8 +52,12 @@ import { createClient } from "@/lib/supabase/client";
 import { FinancialEngine } from "@/lib/finance/engine";
 import { CURRENCIES, formatBaseEquivalent, formatMoney } from "@/lib/finance/money";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
-import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
 import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
+
+const EntityStatementDialog = dynamic(
+  () => import("@/components/finance/entity-statement-dialog").then((m) => m.EntityStatementDialog),
+  { ssr: false }
+);
 import { formatDateTime } from "@/lib/utils";
 
 export interface ExpenseListItem {

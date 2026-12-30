@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import dynamic from "next/dynamic";
 import { useRouter, useSearchParams } from "next/navigation";
 import { toast } from "sonner";
 import {
@@ -53,8 +54,12 @@ import {
   type ExchangeRateRecord,
 } from "@/lib/finance/money";
 import { ForeignAmount } from "@/components/finance/foreign-amount";
-import { EntityStatementDialog } from "@/components/finance/entity-statement-dialog";
 import { EnvelopeIcon, IconPicker } from "@/components/envelopes/envelope-icons";
+
+const EntityStatementDialog = dynamic(
+  () => import("@/components/finance/entity-statement-dialog").then((m) => m.EntityStatementDialog),
+  { ssr: false }
+);
 import { getAvailableAccountTypesForCountry } from "@/lib/finance/countries";
 import type { FinancialAccountType } from "@/lib/finance/types";
 import { dateInputToIso, formatShortDate, getLocalTodayDate } from "@/lib/utils";

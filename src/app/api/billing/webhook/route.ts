@@ -18,6 +18,12 @@ function verifyStripeSignature(payload: string, sigHeader: string, secret: strin
   const signatures = parts.v1 ?? [];
   if (!timestamp || signatures.length === 0) return false;
 
+  // Reject replayed webhook events outside Stripe's standard 5-minute tolerance window
+  const tsNum = Number(timestamp);
+  if (!Number.isFinite(tsNum) || Math.abs(Math.floor(Date.now() / 1000) - tsNum) > 300) {
+    return false;
+  }
+
   const expected = createHmac("sha256", secret)
     .update(`${timestamp}.${payload}`, "utf8")
     .digest("hex");

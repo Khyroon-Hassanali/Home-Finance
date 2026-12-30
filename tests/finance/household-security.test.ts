@@ -152,4 +152,35 @@ describe("Scenario 10: Household Isolation, Permissions & Non-Bypassable Approva
     );
     expect(Number(savBal.rows[0]!.cached_balance)).toBe(500000);
   });
+
+  it("revokes TRUNCATE, direct append-only writes, and trigger execution from authenticated", async () => {
+    const privs = await db.pg.query<{
+      can_truncate_tx: boolean;
+      can_truncate_hh: boolean;
+      can_insert_tx: boolean;
+      can_delete_tx: boolean;
+      can_insert_entries: boolean;
+      can_delete_audit: boolean;
+      can_exec_retention_trigger: boolean;
+    }>(`
+      SELECT
+        has_table_privilege('authenticated', 'public.ledger_transactions', 'TRUNCATE') AS can_truncate_tx,
+        has_table_privilege('authenticated', 'public.households', 'TRUNCATE') AS can_truncate_hh,
+        has_table_privilege('authenticated', 'public.ledger_transactions', 'INSERT') AS can_insert_tx,
+        has_table_privilege('authenticated', 'public.ledger_transactions', 'DELETE') AS can_delete_tx,
+        has_table_privilege('authenticated', 'public.ledger_entries', 'INSERT') AS can_insert_entries,
+        has_table_privilege('authenticated', 'public.audit_logs', 'DELETE') AS can_delete_audit,
+        has_function_privilege('authenticated', 'public.set_household_default_retention()', 'EXECUTE') AS can_exec_retention_trigger
+    `);
+
+    expect(privs.rows[0]).toEqual({
+      can_truncate_tx: false,
+      can_truncate_hh: false,
+      can_insert_tx: false,
+      can_delete_tx: false,
+      can_insert_entries: false,
+      can_delete_audit: false,
+      can_exec_retention_trigger: false,
+    });
+  });
 });

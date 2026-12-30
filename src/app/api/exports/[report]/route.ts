@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
+import { cookies } from "next/headers";
 import ExcelJS from "exceljs";
 import { jsPDF } from "jspdf";
 import autoTable from "jspdf-autotable";
 import { createServerSupabaseClient } from "@/lib/supabase/server";
+import { ACTIVE_HOUSEHOLD_COOKIE } from "@/lib/auth/session";
 import { checkRateLimit, getClientIp, rateLimitResponse } from "@/lib/security/rate-limit";
 import { isSectionVisible, normalizeHiddenFeatures } from "@/lib/household/visibility";
 import { canPerform, type HouseholdRole } from "@/lib/auth/permissions";
@@ -36,13 +38,36 @@ export async function GET(
   });
   if (!rl.allowed) return rateLimitResponse(rl.retryAfterSeconds);
 
-  const { data: membership } = await supabase
+  const requestedHouseholdId = request.nextUrl.searchParams.get("householdId")?.trim() || null;
+  if (requestedHouseholdId && !/^[0-9a-f-]{36}$/i.test(requestedHouseholdId)) {
+    return NextResponse.json({ error: "Invalid householdId parameter." }, { status: 400 });
+  }
+
+  const cookieStore = await cookies();
+  const preferredHouseholdId = cookieStore.get(ACTIVE_HOUSEHOLD_COOKIE)?.value ?? null;
+
+  const { data: membershipRows } = await supabase
     .from("household_members")
     .select("household_id, role, is_super_admin, status, permissions, households(name, base_currency, created_by, hidden_features)")
     .eq("user_id", user.id)
     .eq("status", "active")
-    .limit(1)
-    .maybeSingle();
+    .order("joined_at", { ascending: true });
+
+  const activeRows = (membershipRows ?? []).filter((r) => Boolean(r.households));
+  if (activeRows.length === 0) {
+    return NextResponse.json({ error: "No active household" }, { status: 403 });
+  }
+
+  let membership = activeRows[0];
+  if (requestedHouseholdId) {
+    const matched = activeRows.find((r) => r.household_id === requestedHouseholdId);
+    if (!matched) {
+      return NextResponse.json({ error: "Forbidden: not a member of requested household." }, { status: 403 });
+    }
+    membership = matched;
+  } else if (preferredHouseholdId) {
+    membership = activeRows.find((r) => r.household_id === preferredHouseholdId) ?? activeRows[0];
+  }
 
   if (!membership || !membership.households) {
     return NextResponse.json({ error: "No active household" }, { status: 403 });
@@ -60,10 +85,11 @@ export async function GET(
   if (
     !isSectionVisible(
       { isSuperAdmin, hiddenFeatures: normalizeHiddenFeatures(hhMeta.hidden_features) },
-      "reports"
+      "reports",
+      membership.role as string
     )
   ) {
-    return NextResponse.json({ error: "Forbidden: reports are hidden by the Super Admin." }, { status: 403 });
+    return NextResponse.json({ error: "Forbidden: reports are hidden for your role." }, { status: 403 });
   }
 
   const allowed = canPerform(
