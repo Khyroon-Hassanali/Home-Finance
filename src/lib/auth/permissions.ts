@@ -51,6 +51,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<HouseholdRole, readonly Permission
   ],
   approver: [
     "manage_accounts",
+    "record_income",
     "transfer_funds",
     "allocate_budget",
     "start_mission",
@@ -67,6 +68,7 @@ export const DEFAULT_ROLE_PERMISSIONS: Record<HouseholdRole, readonly Permission
     "view_reports",
   ],
   member: [
+    "record_income",
     "start_mission",
     "record_expense",
     "transfer_cash",

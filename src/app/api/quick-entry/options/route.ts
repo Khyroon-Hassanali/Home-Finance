@@ -53,7 +53,8 @@ export async function GET(request: Request) {
         .select("id, ledger_account_id, name, currency, is_cash_pool, ledger_accounts(cached_balance)")
         .eq("household_id", householdId)
         .eq("is_archived", false)
-        .order("is_cash_pool", { ascending: false })
+        .neq("account_type", "crypto")
+        .order("is_cash_pool", { ascending: true })
         .order("name", { ascending: true }),
       supabase
         .from("exchange_rates")

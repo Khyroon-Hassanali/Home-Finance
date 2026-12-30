@@ -155,8 +155,12 @@ export function AccountsClient({
   const [expIcon, setExpIcon] = useState("receipt");
 
   // Record income dialog
+  const defaultIncomeAccount =
+    accounts.find((a) => !a.is_cash_pool && a.account_type !== "crypto") ??
+    accounts.find((a) => a.account_type !== "crypto") ??
+    accounts[0];
   const [incOpen, setIncOpen] = useState(false);
-  const [incDestId, setIncDestId] = useState(accounts[0]?.id ?? "");
+  const [incDestId, setIncDestId] = useState(defaultIncomeAccount?.id ?? "");
   const [incAmount, setIncAmount] = useState("");
   const [incDesc, setIncDesc] = useState("");
 
@@ -564,11 +568,13 @@ export function AccountsClient({
                     <Select value={incDestId} onValueChange={setIncDestId}>
                       <SelectTrigger><SelectValue /></SelectTrigger>
                       <SelectContent>
-                        {accounts.map((a) => (
-                          <SelectItem key={a.id} value={a.id}>
-                            {a.name} ({a.currency})
-                          </SelectItem>
-                        ))}
+                        {accounts
+                          .filter((a) => a.account_type !== "crypto")
+                          .map((a) => (
+                            <SelectItem key={a.id} value={a.id}>
+                              {a.name} ({a.currency})
+                            </SelectItem>
+                          ))}
                       </SelectContent>
                     </Select>
                   </div>

@@ -290,4 +290,53 @@ describe("Migration 0025: Payment Platforms, Business Accounts & Data Retention"
     ).rows[0]!.net;
     expect(Number(net)).toBe(0);
   });
+
+  it("allows active members to record salary/income into a chosen bank account while keeping viewers blocked", async () => {
+    const memberId = "60000000-0000-0000-0000-000000000003";
+    const viewerId = "60000000-0000-0000-0000-000000000004";
+    await db.seedUser(memberId, "Spouse Member", "spouse28@vellum.test");
+    await db.seedUser(viewerId, "Read Only Viewer", "viewer28@vellum.test");
+
+    await db.pg.query(
+      `INSERT INTO public.household_members (household_id, user_id, role, status)
+       VALUES ($1, $2, 'member', 'active'), ($1, $3, 'viewer', 'active')`,
+      [founderHh, memberId, viewerId]
+    );
+
+    const bankId = (
+      await db.queryAsUser<{ id: string }>(
+        FOUNDER_ID,
+        `SELECT public.rpc_create_financial_account($1, 'Salary Bank', 'bank', 'TZS', 0) AS id`,
+        [founderHh]
+      )
+    ).rows[0]!.id;
+
+    // Member can record salary directly into bank account
+    await db.queryAsUser(
+      memberId,
+      `SELECT public.rpc_record_income($1, $2, 2500000, 'TZS', 'Monthly Salary', now(), 'sal-mem-1')`,
+      [founderHh, bankId]
+    );
+
+    const bal = (
+      await db.queryAsUser<{ bal: string }>(
+        FOUNDER_ID,
+        `SELECT la.cached_balance::text AS bal
+         FROM public.financial_accounts fa
+         JOIN public.ledger_accounts la ON la.id = fa.ledger_account_id
+         WHERE fa.id = $1`,
+        [bankId]
+      )
+    ).rows[0]!.bal;
+    expect(Number(bal)).toBe(2500000);
+
+    // Viewer remains blocked
+    await expect(
+      db.queryAsUser(
+        viewerId,
+        `SELECT public.rpc_record_income($1, $2, 100000, 'TZS', 'Blocked', now(), 'sal-view-1')`,
+        [founderHh, bankId]
+      )
+    ).rejects.toThrow(/Unauthorized/i);
+  });
 });

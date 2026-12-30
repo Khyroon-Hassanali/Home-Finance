@@ -32,9 +32,11 @@ export default async function IncomePage() {
       .limit(150),
     supabase
       .from("financial_accounts")
-      .select("id, name, currency, is_cash_pool")
+      .select("id, ledger_account_id, name, account_type, currency, is_cash_pool, ledger_accounts(cached_balance)")
       .eq("household_id", hid)
       .eq("is_archived", false)
+      .neq("account_type", "crypto")
+      .order("is_cash_pool", { ascending: true })
       .order("name", { ascending: true }),
     getHouseholdMemberNames(supabase, hid, ctx.user),
     supabase
@@ -45,6 +47,16 @@ export default async function IncomePage() {
   ]);
 
   const liveFx = await getLiveFxRates(ctx.household.base_currency, ratesRes.data ?? []);
+
+  const extractBal = (rel: unknown): string => {
+    if (!rel) return "0";
+    if (Array.isArray(rel)) return String((rel[0] as { cached_balance?: string | number })?.cached_balance ?? "0");
+    return String((rel as { cached_balance?: string | number })?.cached_balance ?? "0");
+  };
+
+  const accNameByLedgerId = new Map<string, string>(
+    (accountsRes.data ?? []).map((a) => [String(a.ledger_account_id), String(a.name)])
+  );
 
   return (
     <IncomeClient
@@ -60,6 +72,7 @@ export default async function IncomePage() {
         name: a.name as string,
         currency: a.currency as string,
         is_cash_pool: Boolean(a.is_cash_pool),
+        balance: extractBal(a.ledger_accounts),
       }))}
       householdIncomes={(txRes.data ?? []).map((t) => ({
         id: t.id as string,
@@ -67,6 +80,9 @@ export default async function IncomePage() {
         currency: t.currency as string,
         description: t.description as string,
         initiated_by: t.initiated_by as string,
+        destination_account_name: t.destination_ledger_account_id
+          ? accNameByLedgerId.get(String(t.destination_ledger_account_id)) ?? null
+          : null,
         occurred_at: t.occurred_at as string,
       }))}
       sideIncomes={(sideRes.data ?? []).map((s) => ({

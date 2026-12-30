@@ -56,6 +56,7 @@ interface HouseholdIncomeItem {
   currency: string;
   description: string;
   initiated_by: string;
+  destination_account_name?: string | null;
   occurred_at: string;
 }
 
@@ -80,7 +81,13 @@ interface IncomeClientProps {
   canRecordHouseholdIncome: boolean;
   liveFx: LiveFxPayload;
   memberNames: Record<string, string>;
-  accounts: Array<{ id: string; name: string; currency: string; is_cash_pool: boolean }>;
+  accounts: Array<{
+    id: string;
+    name: string;
+    currency: string;
+    is_cash_pool: boolean;
+    balance?: string;
+  }>;
   householdIncomes: HouseholdIncomeItem[];
   sideIncomes: SideIncomeItem[];
 }
@@ -119,6 +126,7 @@ export function IncomeClient({
   const [sideNotes, setSideNotes] = useState("");
   const [sideIcon, setSideIcon] = useState("trending_up");
   const [sideShared, setSideShared] = useState(false);
+  const [sideDepositAccountId, setSideDepositAccountId] = useState("__none__");
 
   // Shared household income dialog
   const [hhOpen, setHhOpen] = useState(false);
@@ -204,9 +212,14 @@ export function IncomeClient({
       setBusy(false);
     }
   }
+  const defaultFiatAccount =
+    accounts.find((a) => !a.is_cash_pool && a.currency === baseCurrency) ??
+    accounts.find((a) => !a.is_cash_pool) ??
+    accounts[0];
   const [hhDesc, setHhDesc] = useState("");
   const [hhAmount, setHhAmount] = useState("");
-  const [hhCurrency, setHhCurrency] = useState(baseCurrency);
+  const [hhDestAccountId, setHhDestAccountId] = useState(defaultFiatAccount?.id ?? "__auto__");
+  const [hhCurrency, setHhCurrency] = useState(defaultFiatAccount?.currency ?? baseCurrency);
 
   const mySideIncomes = sideIncomes.filter((s) => s.owner_user_id === currentUserId);
   const sharedSideIncomes = sideIncomes.filter((s) => s.is_shared_with_household);
@@ -265,16 +278,33 @@ export function IncomeClient({
         icon: sideIcon || "trending_up",
       });
       if (error) throw new Error(error.message);
+
+      if (canRecordHouseholdIncome && sideDepositAccountId !== "__none__") {
+        const destAcc = accounts.find((a) => a.id === sideDepositAccountId);
+        if (destAcc) {
+          await new FinancialEngine(supabase).recordIncome({
+            householdId,
+            destinationAccountId: destAcc.id,
+            amount: numAmt,
+            currency: destAcc.currency,
+            description: sideSource.trim(),
+          });
+        }
+      }
+
       toast.success(
-        sideShared
-          ? "Side income added and shared with your household."
-          : "Private side income recorded (visible only to you)."
+        sideDepositAccountId !== "__none__"
+          ? "Side income recorded and deposited into your selected account."
+          : sideShared
+            ? "Side income added and shared with your household."
+            : "Private side income recorded (visible only to you)."
       );
       setSideOpen(false);
       setSideSource("");
       setSideAmount("");
       setSideNotes("");
       setSideShared(false);
+      setSideDepositAccountId("__none__");
       router.refresh();
     } catch (err) {
       toast.error(err instanceof Error ? err.message : "Failed to save side income");
@@ -330,11 +360,21 @@ export function IncomeClient({
       const supabase = createClient();
       const engine = new FinancialEngine(supabase);
 
-      // Find an active financial account in the selected currency, or create one automatically
-      let destAccountId =
-        accounts.find((a) => a.currency === hhCurrency && a.is_cash_pool)?.id ??
-        accounts.find((a) => a.currency === hhCurrency)?.id ??
-        null;
+      // Use the explicitly selected destination account when chosen
+      let destAccountId: string | null =
+        hhDestAccountId && hhDestAccountId !== "__auto__"
+          ? accounts.find((a) => a.id === hhDestAccountId)?.id ?? null
+          : null;
+      let destCurrency = destAccountId
+        ? accounts.find((a) => a.id === destAccountId)?.currency ?? hhCurrency
+        : hhCurrency;
+
+      if (!destAccountId) {
+        destAccountId =
+          accounts.find((a) => a.currency === hhCurrency && !a.is_cash_pool)?.id ??
+          accounts.find((a) => a.currency === hhCurrency)?.id ??
+          null;
+      }
 
       if (!destAccountId) {
         destAccountId = await engine.createFinancialAccount({
@@ -345,17 +385,23 @@ export function IncomeClient({
           openingBalance: 0,
           description: `Auto-created account for ${hhCurrency} income.`,
         });
+        destCurrency = hhCurrency;
       }
 
       await engine.recordIncome({
         householdId,
         destinationAccountId: destAccountId,
         amount: numAmt,
-        currency: hhCurrency,
+        currency: destCurrency,
         description: hhDesc.trim(),
       });
 
-      toast.success("Household income recorded in the ledger.");
+      const destName = accounts.find((a) => a.id === destAccountId)?.name;
+      toast.success(
+        destName
+          ? `Salary / income deposited into ${destName}.`
+          : "Household income recorded in the ledger."
+      );
       setHhOpen(false);
       setHhDesc("");
       setHhAmount("");
@@ -464,6 +510,33 @@ export function IncomeClient({
                   />
                 </div>
 
+                {canRecordHouseholdIncome && accounts.length > 0 ? (
+                  <div className="space-y-1.5">
+                    <Label>Deposit into account (optional)</Label>
+                    <Select
+                      value={sideDepositAccountId}
+                      onValueChange={(v) => {
+                        setSideDepositAccountId(v);
+                        if (v !== "__none__") {
+                          const acc = accounts.find((a) => a.id === v);
+                          if (acc) setSideCurrency(acc.currency);
+                        }
+                      }}
+                    >
+                      <SelectTrigger><SelectValue /></SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__">None — track as side income record only</SelectItem>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            {a.name} ({a.currency}
+                            {a.balance != null ? ` · ${formatMoney(a.balance, a.currency)}` : ""})
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                ) : null}
+
                 <div className="space-y-1.5">
                   <Label>Icon</Label>
                   <IconPicker value={sideIcon} onChange={setSideIcon} defaultCategory="finance" />
@@ -503,17 +576,43 @@ export function IncomeClient({
               <DialogTrigger asChild>
                 <Button size="sm">
                   <Plus className="h-4 w-4" />
-                  Record Household Income
+                  Record Salary / Income
                 </Button>
               </DialogTrigger>
               <DialogContent>
                 <DialogHeader>
-                  <DialogTitle className="font-serif font-normal">Record Household Income</DialogTitle>
+                  <DialogTitle className="font-serif font-normal">Record Salary / Household Income</DialogTitle>
                   <DialogDescription>
-                    Posts directly into the shared immutable ledger in any declared currency.
+                    Choose which bank, mobile money, or payment account receives this income.
                   </DialogDescription>
                 </DialogHeader>
                 <form onSubmit={handleRecordHouseholdIncome} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <Label>Deposit into account</Label>
+                    <Select
+                      value={hhDestAccountId}
+                      onValueChange={(v) => {
+                        setHhDestAccountId(v);
+                        if (v !== "__auto__") {
+                          const acc = accounts.find((a) => a.id === v);
+                          if (acc) setHhCurrency(acc.currency);
+                        }
+                      }}
+                    >
+                      <SelectTrigger><SelectValue placeholder="Choose account" /></SelectTrigger>
+                      <SelectContent>
+                        {accounts.map((a) => (
+                          <SelectItem key={a.id} value={a.id}>
+                            {a.name} ({a.currency}
+                            {a.balance != null ? ` · ${formatMoney(a.balance, a.currency)}` : ""})
+                          </SelectItem>
+                        ))}
+                        <SelectItem value="__auto__">
+                          Auto-create cash account ({hhCurrency})
+                        </SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
                   <div className="space-y-1.5">
                     <Label>Description</Label>
                     <Input
@@ -538,7 +637,15 @@ export function IncomeClient({
                     </div>
                     <div className="space-y-1.5">
                       <Label>Currency</Label>
-                      <Select value={hhCurrency} onValueChange={setHhCurrency}>
+                      <Select
+                        value={hhCurrency}
+                        disabled={hhDestAccountId !== "__auto__"}
+                        onValueChange={(nextCcy) => {
+                          setHhCurrency(nextCcy);
+                          const match = accounts.find((a) => a.currency === nextCcy);
+                          setHhDestAccountId(match ? match.id : "__auto__");
+                        }}
+                      >
                         <SelectTrigger><SelectValue /></SelectTrigger>
                         <SelectContent>
                           {declaredCurrencies.map((c) => (
@@ -657,7 +764,14 @@ export function IncomeClient({
                         }}
                         className="cursor-pointer hover:bg-secondary/60 transition-colors"
                       >
-                        <TableCell className="font-medium">{inc.description}</TableCell>
+                        <TableCell className="font-medium">
+                          <p>{inc.description}</p>
+                          {inc.destination_account_name ? (
+                            <p className="text-[11px] font-normal text-muted-foreground">
+                              Deposited to: {inc.destination_account_name}
+                            </p>
+                          ) : null}
+                        </TableCell>
                         <TableCell><Badge variant="secondary">Ledger Income</Badge></TableCell>
                         <TableCell className="text-xs text-muted-foreground">
                           {memberNames[inc.initiated_by] ?? "Member"}
