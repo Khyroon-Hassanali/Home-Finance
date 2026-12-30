@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { format, startOfDay, subDays } from "date-fns";
@@ -65,6 +65,65 @@ const FALLBACK_COLORS = [
   "#7c3aed",
 ];
 
+function formatCompactAxis(value: number): string {
+  if (!Number.isFinite(value) || value === 0) return "0";
+  const sign = value < 0 ? "-" : "";
+  const abs = Math.abs(value);
+  if (abs >= 1_000_000_000) {
+    return `${sign}${Number((abs / 1_000_000_000).toFixed(1))}B`;
+  }
+  if (abs >= 1_000_000) {
+    return `${sign}${Number((abs / 1_000_000).toFixed(1))}M`;
+  }
+  if (abs >= 1_000) {
+    return `${sign}${Number((abs / 1_000).toFixed(1))}k`;
+  }
+  return `${Math.round(value)}`;
+}
+
+interface EnvelopeTooltipProps {
+  active?: boolean;
+  label?: string | number;
+  payload?: Array<{
+    dataKey?: string | number;
+    value?: number | string;
+    payload?: EnvelopeChartDatum;
+  }>;
+  baseCurrency: string;
+}
+
+function EnvelopeTooltip({ active, label, payload, baseCurrency }: EnvelopeTooltipProps) {
+  if (!active || !payload || payload.length === 0) return null;
+  const datum = payload[0]?.payload;
+  const targetVal = Number(
+    datum?.target ?? payload.find((p) => p.dataKey === "target")?.value ?? 0
+  );
+  const balanceVal = Number(
+    datum?.balance ?? payload.find((p) => p.dataKey === "balance")?.value ?? 0
+  );
+  const title = String(datum?.name ?? label ?? "");
+
+  return (
+    <div className="min-w-[180px] rounded-[8px] border border-[#A4854D] bg-[#141517] px-3 py-2.5 shadow-xl">
+      <p className="mb-1.5 text-xs font-bold text-[#F3EDE2]">{title}</p>
+      <div className="space-y-1 text-xs">
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[#9CA3AF]">Target</span>
+          <span className="font-medium tabular-nums text-[#9CA3AF]">
+            {formatMoney(targetVal, baseCurrency)}
+          </span>
+        </div>
+        <div className="flex items-center justify-between gap-4">
+          <span className="text-[#9CA3AF]">Balance</span>
+          <span className="font-semibold tabular-nums text-[#A4854D]">
+            {formatMoney(balanceVal, baseCurrency)}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export function DashboardCharts({
   envelopeData,
   recentExpenses,
@@ -79,7 +138,16 @@ export function DashboardCharts({
   const isDark = resolvedTheme !== "light";
   const [activeSlide, setActiveSlide] = useState<0 | 1>(0);
   const [range, setRange] = useState<RangeKey>("month");
+  const [isMobile, setIsMobile] = useState(false);
   const touchStartX = useRef<number | null>(null);
+
+  useEffect(() => {
+    const mq = window.matchMedia("(max-width: 767px)");
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener("change", update);
+    return () => mq.removeEventListener("change", update);
+  }, []);
 
   const rangeMeta = RANGE_OPTIONS.find((r) => r.value === range) ?? RANGE_OPTIONS[4]!;
   const { fromIso, toIso, spendingData, rangeTotal } = useMemo(() => {
@@ -212,7 +280,14 @@ export function DashboardCharts({
               </Link>
             </Button>
           </CardHeader>
-          <CardContent className="h-80 w-full">
+          <CardContent
+            className={cn("w-full", !(envelopeData.length > 0 && isMobile) && "h-80")}
+            style={
+              envelopeData.length > 0 && isMobile
+                ? { height: Math.max(280, envelopeData.length * 46) }
+                : undefined
+            }
+          >
             {envelopeData.length === 0 ? (
               <Link
                 href="/envelopes"
@@ -223,53 +298,81 @@ export function DashboardCharts({
             ) : (
               <ResponsiveContainer width="100%" height="100%">
                 <BarChart
+                  layout={isMobile ? "vertical" : "horizontal"}
                   data={envelopeData}
-                  margin={{ top: 8, right: 16, left: 0, bottom: 28 }}
+                  margin={
+                    isMobile
+                      ? { top: 8, right: 16, left: 4, bottom: 8 }
+                      : { top: 8, right: 16, left: 0, bottom: 32 }
+                  }
                   onClick={(state) => {
-                    const idx = state?.activeTooltipIndex;
-                    if (typeof idx === "number" && envelopeData[idx]) {
+                    const rawIdx = state?.activeTooltipIndex;
+                    const idx =
+                      typeof rawIdx === "number"
+                        ? rawIdx
+                        : typeof rawIdx === "string"
+                          ? Number(rawIdx)
+                          : -1;
+                    if (Number.isInteger(idx) && envelopeData[idx]) {
                       router.push(`/envelopes/${envelopeData[idx]!.id}`);
                     }
                   }}
                 >
                   <CartesianGrid
-                    vertical={false}
+                    vertical={isMobile}
+                    horizontal={!isMobile}
                     stroke={isDark ? "#262522" : "#E6DFD3"}
                     strokeDasharray="3 3"
                   />
-                  <XAxis
-                    dataKey="name"
-                    tick={{ fontSize: 11, fill: isDark ? "#9CA3AF" : "#6E6257" }}
-                    axisLine={{ stroke: isDark ? "#262522" : "#DFD7C8" }}
-                    tickLine={false}
-                    angle={-15}
-                    textAnchor="end"
-                    interval={0}
-                  />
-                  <YAxis
-                    tick={{ fontSize: 11, fill: isDark ? "#9CA3AF" : "#6E6257" }}
-                    axisLine={false}
-                    tickLine={false}
-                    width={70}
-                  />
+                  {isMobile ? (
+                    <>
+                      <XAxis
+                        type="number"
+                        tickFormatter={formatCompactAxis}
+                        tick={{ fontSize: 11, fill: isDark ? "#9CA3AF" : "#6E6257" }}
+                        axisLine={{ stroke: isDark ? "#262522" : "#DFD7C8" }}
+                        tickLine={false}
+                      />
+                      <YAxis
+                        type="category"
+                        dataKey="name"
+                        width={108}
+                        tick={{ fontSize: 11, fill: isDark ? "#D1CCC2" : "#4A423B" }}
+                        axisLine={false}
+                        tickLine={false}
+                        interval={0}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <XAxis
+                        dataKey="name"
+                        tick={{ fontSize: 11, fill: isDark ? "#D1CCC2" : "#4A423B" }}
+                        axisLine={{ stroke: isDark ? "#262522" : "#DFD7C8" }}
+                        tickLine={false}
+                        angle={-15}
+                        textAnchor="end"
+                        interval={0}
+                      />
+                      <YAxis
+                        tickFormatter={formatCompactAxis}
+                        tick={{ fontSize: 11, fill: isDark ? "#9CA3AF" : "#6E6257" }}
+                        axisLine={false}
+                        tickLine={false}
+                        width={56}
+                      />
+                    </>
+                  )}
                   <Tooltip
-                    cursor={{
-                      fill: isDark ? "rgba(164, 133, 77, 0.08)" : "rgba(43, 33, 26, 0.05)",
-                    }}
-                    contentStyle={{
-                      backgroundColor: isDark ? "#1A1B1E" : "#FFFFFF",
-                      border: isDark ? "1px solid #2A2824" : "1px solid #DFD7C8",
-                      borderRadius: "10px",
-                      fontSize: "12px",
-                    }}
-                    formatter={(value) => formatMoney(Number(value ?? 0), baseCurrency)}
+                    cursor={{ fill: "rgba(164, 133, 77, 0.08)" }}
+                    content={<EnvelopeTooltip baseCurrency={baseCurrency} />}
                   />
                   <Bar
                     dataKey="target"
                     name="Target"
                     fill="#A4854D"
                     activeBar={{ fill: "#B8985E" }}
-                    radius={[4, 4, 0, 0]}
+                    radius={isMobile ? [0, 4, 4, 0] : [4, 4, 0, 0]}
                     className="cursor-pointer"
                   />
                   <Bar
@@ -277,7 +380,7 @@ export function DashboardCharts({
                     name="Balance"
                     fill="#5EA380"
                     activeBar={{ fill: "#72B794" }}
-                    radius={[4, 4, 0, 0]}
+                    radius={isMobile ? [0, 4, 4, 0] : [4, 4, 0, 0]}
                     className="cursor-pointer"
                   />
                 </BarChart>
